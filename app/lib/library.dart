@@ -5,7 +5,10 @@ import 'package:sqflite/sqflite.dart';
 
 enum Sample {
   book('boek.epub', 'Langs die see', 'EPUB'),
+  bible('bundel.epub', 'Boeke en verse', 'EPUB'),
   guide('gids.pdf', 'Getykaart', 'PDF'),
+  album('album.pdf', 'Kusalbum', 'PDF'),
+  short('kort.mp3', 'Kort sein', 'MP3'),
   sound('klank.mp3', 'Seine op see', 'MP3');
 
   const Sample(this.file, this.title, this.format);

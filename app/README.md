@@ -4,7 +4,7 @@ This standalone Flutter experiment opens local EPUB, PDF and MP3 fixtures. It ha
 
 ## Run on Android
 
-From `app/`, use Flutter 3.50.3 with Dart 3.14.3, Android SDK 37 and a configured Android toolchain. The minimum Android API is 24. The generator uses Python 3.11+, ReportLab and ffmpeg. Use an explicit device serial from `adb devices`.
+From `app/`, use Flutter 3.50.3 with Dart 3.14.3, Android SDK 37 and a configured Android toolchain. The minimum Android API is 24. The generator uses Python 3.11+, ReportLab, Pillow and ffmpeg. Use an explicit device serial from `adb devices`.
 
 ```bash
 flutter pub get --enforce-lockfile
@@ -13,12 +13,12 @@ flutter test
 flutter build apk --debug
 adb -s "$SERIAL" install -r build/app/outputs/flutter-apk/app-debug.apk
 fixtures=$(mktemp -d)
-uv run --no-project --with reportlab python tool/fixtures.py "$fixtures"
+uv run --no-project --with reportlab --with pillow python tool/fixtures.py "$fixtures"
 bash tool/load_android.sh "$SERIAL" "$fixtures" 1
 adb -s "$SERIAL" shell am start -n za.co.kura.reader_lab/.MainActivity
 ```
 
-The generator creates an original three-chapter Afrikaans EPUB, a 120-page vector PDF and an hour of quiet audio cues. These are repeatable functional samples. They cannot establish performance on a licensed Bible, image-heavy publication or spoken audiobook.
+The generator creates six original samples outside Git. The illustrated EPUB has three chapters. The Bible-style EPUB has 66 books, 1,320 chapters and 39,600 numbered paragraphs with a nested table of contents. The PDFs contain 120 text and vector pages or 48 distinct 1500 × 2000 illustrations. Both 96 kbps MP3s play a quiet cue every five seconds.
 
 The loader streams each fixture and its SHA-256 sidecar to the debug app's private cache through `run-as`. It does not stage files in public storage. Leave profile 2 empty to check isolation, then load the same set there to check independent positions. For a corruption check, truncate a copy outside the repository, retain the original sidecar and reload it. Restore the intact set after the check.
 
@@ -42,16 +42,21 @@ The previous reader has a separate Bible book, chapter and verse selector, refer
 
 ## Android lab observations, 13 December 2026
 
-Tested a debug x86-64 APK on the Android 16 API 36 medium phone emulator with 2 GB RAM and airplane mode enabled. The generator produced 2,586 EPUB bytes, 104,695 PDF bytes and 14,400,487 MP3 bytes. The emulator had no audio output. Player state and elapsed time establish playback progress, not sound quality.
+The debug APK opened all six samples on an Android 16 API 36 x86-64 emulator with 2 GB RAM in airplane mode and a Samsung SM-N770F running Android 13 API 33 on ARM64. The phone kept its existing network settings. The emulator restored all six positions after force-stop and relaunch while still offline.
 
-| Sample | First open in a fresh process | Same-process reopen | Result after force-stop |
-| --- | ---: | ---: | --- |
-| EPUB | 1,671 ms | 477 ms | Restored chapter three |
-| PDF | 633 ms | 139 ms | Restored page three |
-| MP3 | 669 ms | 373 ms | Restored 32:11, paused |
+| Sample | Emulator first open | Emulator after restart | Emulator restored position | Samsung first open |
+| --- | ---: | ---: | --- | ---: |
+| Illustrated EPUB | 1,248 ms | 1,388 ms | Chapter 3 | 3,140 ms |
+| Nested EPUB | 1,374 ms | 1,636 ms | Book 2, chapter 6 | 3,617 ms |
+| Text PDF | 261 ms | 281 ms | Page 3 | 796 ms |
+| Illustrated PDF (35 MB) | 1,044 ms | 1,072 ms | Page 3 | 2,290 ms |
+| 45-second MP3 | 216 ms | 359 ms | 00:22 | 898 ms |
+| One-hour MP3 (43 MB) | 1,198 ms | 757 ms | 37:25 | 2,120 ms |
 
-Each number is one observation from a tap through hash verification to Readium ready or audio prepared. These are debug timings, not first-frame measurements or release percentiles. Sampled process PSS was 349,488 KiB with EPUB open, 531,475 KiB with PDF open and 416,545 KiB with audio open. These snapshots are not peaks.
+Each timing covers one tap through streamed hash verification to Readium ready or audio prepared. It excludes app startup. The Samsung took 4,945 ms to reopen the nested EPUB. The largest process PSS samples came from the illustrated PDF at 554 MiB on the emulator and 697 MiB on the Samsung. These snapshots cannot establish peak usage. Profile the PDF and nested EPUB in a release-like build before setting performance budgets.
 
-Chapter navigation, larger EPUB text, night mode, PDF page turns, keyboard activation and the shelf at 150% text scaling worked. Android reported playback in the background at 1.5×, playback with the display off and pause via media key. The shell outside the app UID could not read the EPUB. An empty second profile reported a missing file. A truncated EPUB failed verification. Reloading intact bytes opened chapter one in profile 2 while profile 1 retained chapter three.
+Both devices supported chapter selection, PDF navigation, seeking and background playback at 1.5×. After a media-key pause, the emulator saved the same 2,245,729 ms that Android reported and retained it across force-stop. To repeat, seek into the long track, start playback, press Home, wait for progress and send `adb -s "$SERIAL" shell input keyevent KEYCODE_MEDIA_PAUSE`. Force-stop the lab, relaunch and reopen the track. The Samsung also restored 37:25, the short track at 00:22, book 2 chapter 6 and illustrated PDF page 2. The emulator had no audio output. Playback evidence covers player state and progress.
 
-Physical Android and iOS builds and trials, actual lock-screen controls, audible playback, Bluetooth, interruptions, assistive technology, low storage, backup and transfer tests, peak memory and representative catalogue fixtures remain open.
+Earlier emulator checks covered larger EPUB text, night mode, keyboard activation and the shelf at 150% text scaling. The shell outside the app UID could not read the EPUB. An empty second profile reported a missing file. A truncated EPUB failed verification. Reloading intact bytes opened chapter one in profile 2 while profile 1 retained chapter three.
+
+These results support continuing backend development. Release validation still requires physical Android trials offline, iOS runtime testing, representative licensed publications and spoken audio, audible playback and lock-screen controls, Bluetooth, interruptions, assistive technology, storage and backup checks, and peak memory measurements.

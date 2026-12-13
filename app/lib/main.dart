@@ -61,7 +61,7 @@ class _ShelfState extends State<Shelf> {
       error = null;
     });
     final watch = Stopwatch()..start();
-    final audio = sample == Sample.sound;
+    final audio = sample.format == 'MP3';
     try {
       final root = await getApplicationCacheDirectory();
       final edition = await Edition.verify(root, profile, sample);
@@ -80,7 +80,7 @@ class _ShelfState extends State<Shelf> {
             milliseconds: int.tryParse(saved ?? '') ?? 0,
           ),
         );
-        page = Listening(player, save);
+        page = Listening(player, save, sample.title);
       } else {
         final publication = await reader.openPublication(
           edition.file.uri.toString(),
@@ -91,9 +91,7 @@ class _ShelfState extends State<Shelf> {
         page = Reading(publication, initial, save, watch);
       }
       if (!mounted) return;
-      debugPrint(
-        'LAB ${sample.format} prepared ${watch.elapsedMilliseconds} ms',
-      );
+      debugPrint('LAB ${sample.file} prepared ${watch.elapsedMilliseconds} ms');
       final route = MaterialPageRoute<void>(builder: (_) => page);
       await Navigator.push(context, route);
       // Let the platform view and position subscription detach before reuse.
@@ -155,15 +153,12 @@ class _ShelfState extends State<Shelf> {
           for (final sample in Sample.values) ...[
             const Divider(),
             ListTile(
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              leading: Icon(
-                [
-                  Icons.menu_book,
-                  Icons.picture_as_pdf_outlined,
-                  Icons.headphones,
-                ][sample.index],
-                size: 30,
-              ),
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(switch (sample) {
+                Sample.book || Sample.bible => Icons.menu_book,
+                Sample.guide || Sample.album => Icons.picture_as_pdf_outlined,
+                Sample.short || Sample.sound => Icons.headphones,
+              }, size: 30),
               title: Text(
                 sample.title,
                 style: const TextStyle(
@@ -245,16 +240,27 @@ class _ReadingState extends State<Reading> {
     final links = pub.tableOfContents.isEmpty
         ? pub.readingOrder
         : pub.tableOfContents;
+    Widget entry(Link item) {
+      final title = Text(item.title ?? item.href);
+      if (item.children.isEmpty) {
+        return ListTile(
+          title: title,
+          onTap: () => Navigator.pop(context, item),
+        );
+      }
+      return ExpansionTile(
+        key: PageStorageKey(item.href),
+        title: title,
+        childrenPadding: const EdgeInsets.only(left: 16),
+        children: item.children.map(entry).toList(),
+      );
+    }
+
     final link = await showModalBottomSheet<Link>(
       context: context,
-      builder: (context) => ListView(
-        children: [
-          for (final item in links)
-            ListTile(
-              title: Text(item.title ?? item.href),
-              onTap: () => Navigator.pop(context, item),
-            ),
-        ],
+      builder: (_) => ListView.builder(
+        itemCount: links.length,
+        itemBuilder: (_, index) => entry(links[index]),
       ),
     );
     if (link == null || !mounted) return;
@@ -338,7 +344,8 @@ class _ReadingState extends State<Reading> {
 }
 
 class Listening extends StatefulWidget {
-  const Listening(this.player, this.save, {super.key});
+  const Listening(this.player, this.save, this.title, {super.key});
+  final String title;
   final AudioPlayer player;
   final Future<void> Function(String) save;
   @override
@@ -347,7 +354,7 @@ class Listening extends StatefulWidget {
 
 class _ListeningState extends State<Listening> with WidgetsBindingObserver {
   late final Timer timer;
-  late final StreamSubscription<bool> playback;
+  late final StreamSubscription<PlayerEvent> playback;
   AudioPlayer get player => widget.player;
   void persist() => widget.save(player.position.inMilliseconds.toString());
 
@@ -358,8 +365,9 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
     timer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (player.playing) persist();
     });
-    playback = player.playingStream.listen((playing) {
-      if (!playing) persist();
+    // A remote pause can update the play flag before the final position arrives.
+    playback = player.playerEventStream.listen((event) {
+      if (!event.playing) persist();
     });
   }
 
@@ -376,7 +384,7 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Seine op see')),
+    appBar: AppBar(title: Text(widget.title)),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(24),
