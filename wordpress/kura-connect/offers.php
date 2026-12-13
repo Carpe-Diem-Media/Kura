@@ -149,6 +149,14 @@ function mapping_page(): void {
         }
         if (!$approved || !publish_offer($product, $variation, $approved['revision'], $approved['scope_ids'])) {
             echo '<p role="alert">Publication unconfirmed. Reload and compare revisions before retrying.</p>';
+        } elseif (!empty($approved['withdrawal_pending'])) {
+            // publish_offer verified the complete local row, including an empty withdrawal.
+            $receipt = staff_request('confirm', $offer + [
+                'expected_revision' => $approved['revision'], 'scope_ids' => $approved['scope_ids'],
+            ]);
+            if (!$receipt || ($receipt['withdrawal_pending'] ?? true)) {
+                echo '<p role="alert">Kura has not confirmed withdrawal. Reload and retry.</p>';
+            }
         }
     }
     $data = staff_request('inspect', $offer);
@@ -175,7 +183,10 @@ function mapping_page(): void {
         <p>Replacing with no selections withdraws this reader offer.</p>
         <label>Reason <input name="reason" required maxlength="500"></label>
         <button class="button button-primary" name="replace">Replace complete bundle</button>';
-    if ($revision > ($local['revision'] ?? 0)) {
+    if (!empty($data['withdrawal_pending'])) {
+        echo '<p role="alert">Withdrawal pending. Archival is blocked until checkout confirms this revision.</p>';
+    }
+    if (!empty($data['withdrawal_pending']) || $revision > ($local['revision'] ?? 0)) {
         echo '<button class="button" name="retry" formnovalidate>Publish approved revision again</button>';
     }
     echo '</form>';

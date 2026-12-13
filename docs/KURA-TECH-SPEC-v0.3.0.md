@@ -196,11 +196,13 @@ Use a native WordPress admin menu with a narrowly scoped capability and CSRF non
 
 #### KURA-03B approval and submission
 
-Kura Connect checks the mapping capability, offer-specific nonce and WooCommerce product relationships. It signs the exact JSON body of `POST /v1/staff/offer` with HMAC-SHA256 in `X-Kura-Mapping`. The dedicated key authenticates the configured shop and its staff assertion. Kura checks the site and a 60-second timestamp window, then scopes the operator to inspection or replacement. A reader token cannot authorize either action.
+Kura Connect checks the mapping capability, offer-specific nonce and WooCommerce product relationships. It signs the exact JSON body of `POST /v1/staff/offer` with HMAC-SHA256 in `X-Kura-Mapping`. The dedicated key authenticates the configured shop and its staff assertion. Kura checks the site and a 60-second timestamp window, then scopes the operator to inspection, replacement or checkout confirmation. A reader token cannot authorize either action.
 
 Kura serializes changes per site, product and variation. Replacement requires the current base revision, a reason and the complete set of published scopes. One transaction changes the rows and appends the next revision with its operator, timestamp and sorted scope IDs. An empty set withdraws the offer. Revision zero means no approval.
 
-Checkout uses the last complete revision written to the local InnoDB row for that exact offer. The local write makes the revision effective. A delayed older response cannot replace it. A timeout leaves the previous local bundle effective, or an unconfirmed marker for a first attempt. Compare revisions and retry from Kura's approved set. Withdraw and confirm locally before archiving. Archive alone does not rewrite the local projection or past purchases.
+Checkout uses the last complete revision written to the local InnoDB row for that exact offer. The local write makes the revision effective. A delayed older response cannot replace it. A timeout leaves the previous local bundle effective, or an unconfirmed marker for a first attempt. Compare revisions and retry from Kura's approved set. Remove the publication’s scopes from each affected offer before archival. WordPress reads back the complete local revision and scope set after writing, then signs a confirmation for that exact offer. Kura serializes confirmation with replacement and rejects stale revisions or mismatched sets. The admin screen shows a pending withdrawal and allows retry even if both revisions match. Retry reads the approved set again and repeats the local check. Checkout never waits for confirmation.
+
+Archival locks the same publication row as mapping approval and checks for active mappings or unconfirmed removals across all offers. Either blocks the transition and identifies an affected product and variation. Confirmation clears only inactive rows of the matching offer. Reactivation clears prior confirmation. Archival preserves submitted snapshots and existing rights.
 
 WooCommerce 11.3.1 classic checkout creates or resumes an order in `includes/class-wc-checkout.php` (419–446, 497–536) before payment (1604). Mark new orders at `woocommerce_checkout_create_order` and capture on `woocommerce_checkout_order_created`. Blocks prepares the draft in `src/StoreApi/Routes/V1/Checkout.php` (842–906), moves it to pending and fires `woocommerce_store_api_checkout_order_processed` before payment (719–755). Only a draft prepared in the same request qualifies for first capture. `CheckoutOrder.php` (204–216) also fires the processed action for existing orders.
 
@@ -212,7 +214,7 @@ The following routes are proposed names for KURA-02/03, not a requirement for an
 
 | Method and path | Actor | Responsibility |
 |---|---|---|
-| POST /v1/staff/offer | Signed WordPress operator | Inspect or replace one exact offer at an expected revision. |
+| POST /v1/staff/offer | Signed WordPress operator | Inspect, replace or confirm the local revision of one exact offer. |
 | `POST /v1/auth/start` | Native app | Bind a browser transaction to an S256 challenge. |
 | `POST /v1/auth/exchange` | Native app | Redeem verified code and PKCE verifier; issue session. |
 | `POST /v1/auth/refresh` (conditional) | Native app | Only if the KURA-03 silent rotating refresh design is approved; otherwise not exposed. |

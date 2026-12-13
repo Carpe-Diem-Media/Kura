@@ -39,7 +39,7 @@ defmodule Kura.Integrations.ProductMapping do
 
   actions do
     defaults [:read]
-    # Row actions have no standalone authorization. Only replace_offer invokes them.
+    # Row actions have no standalone authorization. Only the scoped offer commands invoke them.
     create :create_mapping do
       accept [:source_site, :wp_product_id, :wp_variation_id, :scope_id]
     end
@@ -47,14 +47,22 @@ defmodule Kura.Integrations.ProductMapping do
     update :deactivate do
       accept []
       change transition_state(:inactive)
+      change set_attribute(:withdrawal_confirmed, false)
+    end
+
+    update :confirm_withdrawal do
+      accept []
+      change filter(expr(status == :inactive))
+      change set_attribute(:withdrawal_confirmed, true)
     end
 
     update :reactivate do
       accept []
       change transition_state(:active)
+      change set_attribute(:withdrawal_confirmed, false)
     end
 
-    for name <- [:inspect_offer, :replace_offer] do
+    for name <- [:inspect_offer, :replace_offer, :confirm_offer] do
       action name, :map do
         argument :wp_product_id, :integer,
           allow_nil?: false,
@@ -64,7 +72,7 @@ defmodule Kura.Integrations.ProductMapping do
           allow_nil?: false,
           constraints: [min: 0, max: 9_223_372_036_854_775_807]
 
-        if name == :replace_offer do
+        if name != :inspect_offer do
           transaction? true
 
           argument :scope_ids, {:array, :uuid},
@@ -72,7 +80,9 @@ defmodule Kura.Integrations.ProductMapping do
             constraints: [nil_items?: false]
 
           argument :expected_revision, :integer, allow_nil?: false, constraints: [min: 0]
+        end
 
+        if name == :replace_offer do
           argument :reason, :string,
             allow_nil?: false,
             constraints: [min_length: 1, max_length: 500]
@@ -89,7 +99,7 @@ defmodule Kura.Integrations.ProductMapping do
       authorize_if expr(source_site == ^actor(:source_site))
     end
 
-    policy action([:inspect_offer, :replace_offer]) do
+    policy action([:inspect_offer, :replace_offer, :confirm_offer]) do
       authorize_if {Actor, kinds: [:operator]}
     end
   end
@@ -99,6 +109,7 @@ defmodule Kura.Integrations.ProductMapping do
     attribute :source_site, :string, allow_nil?: false
     attribute :wp_product_id, :integer, allow_nil?: false
     attribute :wp_variation_id, :integer, allow_nil?: false, default: 0
+    attribute :withdrawal_confirmed, :boolean, allow_nil?: false, default: false
     timestamps()
   end
 
@@ -115,7 +126,7 @@ defmodule Kura.Integrations.ProductMapping do
       Map.take(args, [:wp_product_id, :wp_variation_id])
       |> Map.put(:source_site, actor.source_site)
 
-    if actor.action == :replace_offer do
+    if actor.action != :inspect_offer do
       # Serialize first publication too, when there are no mapping rows to lock.
       Kura.Repo.query!("SELECT pg_advisory_xact_lock(303, $1::int)", [:erlang.phash2(key)])
     end
@@ -136,7 +147,24 @@ defmodule Kura.Integrations.ProductMapping do
         )
       )
 
+    pending =
+      __MODULE__
+      |> Ash.Query.filter(^Map.to_list(key))
+      |> Ash.Query.filter(status == :inactive and withdrawal_confirmed == false)
+
     case actor.action do
+      :confirm_offer ->
+        if current.revision > 0 and args.expected_revision == current.revision and
+             Enum.sort(args.scope_ids) == current.scope_ids do
+          for row <- Ash.read!(pending, authorize?: false) do
+            Ash.update!(row, %{}, action: :confirm_withdrawal, authorize?: false)
+          end
+
+          {:ok, Map.put(current, :withdrawal_pending, false)}
+        else
+          {:error, "checkout does not match the approved revision"}
+        end
+
       :inspect_offer ->
         scopes =
           PublicationScope
@@ -149,7 +177,11 @@ defmodule Kura.Integrations.ProductMapping do
             &%{id: &1.id, title: &1.publication.title, key: &1.key, format: &1.format}
           )
 
-        {:ok, Map.put(current, :options, options)}
+        {:ok,
+         Map.merge(current, %{
+           options: options,
+           withdrawal_pending: Ash.exists?(pending, authorize?: false)
+         })}
 
       :replace_offer ->
         ids = Enum.sort(args.scope_ids)
@@ -172,7 +204,7 @@ defmodule Kura.Integrations.ProductMapping do
               authorize?: false
             )
 
-            {:ok, result}
+            {:ok, Map.put(result, :withdrawal_pending, Ash.exists?(pending, authorize?: false))}
         end
     end
   end

@@ -160,7 +160,8 @@ $_SERVER['REQUEST_METHOD'] = 'POST';
 $_REQUEST['_wpnonce'] = wp_create_nonce("kura_offer_$id:0");
 $_POST = ['complete' => '1', 'replace' => '1', 'revision' => '2', 'scopes' => [$b], 'reason' => 'correction'];
 $commands = [];
-add_filter('pre_http_request', static function ($result, $args, $url) use ($id, $b, &$commands) {
+$pending = true;
+add_filter('pre_http_request', static function ($result, $args, $url) use ($id, $b, &$commands, &$pending) {
     check($url === KURA_API_ORIGIN . '/v1/staff/offer', 'staff route');
     check(hash_equals(hash_hmac('sha256', $args['body'], KURA_MAPPING_KEY), $args['headers']['X-Kura-Mapping']), 'staff signature');
     $request = json_decode($args['body'], true);
@@ -170,7 +171,16 @@ add_filter('pre_http_request', static function ($result, $args, $url) use ($id, 
         check($request['offer']['scope_ids'] === [$b] && $request['offer']['expected_revision'] === 2, 'whole replacement');
         return new \WP_Error('timeout');
     }
+    if ($request['command'] === 'confirm') {
+        check($request['offer']['expected_revision'] === 3 && $request['offer']['scope_ids'] === [$b]
+            && local_offer($id, 0) === ['revision' => 3, 'scope_ids' => [$b]], 'confirm only after local readback');
+        if (array_count_values($commands)['confirm'] === 1) {
+            return new \WP_Error('timeout');
+        }
+        $pending = false;
+    }
     return ['response' => ['code' => 200], 'body' => wp_json_encode([
+        'withdrawal_pending' => $pending,
         'wp_product_id' => $id, 'wp_variation_id' => 0, 'revision' => 3, 'scope_ids' => [$b],
         'source_site' => KURA_SITE, 'options' => [['id' => $b, 'title' => 'Fixture', 'key' => 'book', 'format' => 'pdf']],
     ])];
@@ -185,5 +195,13 @@ ob_start();
 mapping_page();
 $html = ob_get_clean();
 check(str_contains($html, 'Kura revision 3. Checkout revision 3.') && local_offer($id, 0)['scope_ids'] === [$b]
-    && $commands === ['replace', 'inspect', 'inspect', 'inspect'], 'retry authoritative revision');
+    && $commands === ['replace', 'inspect', 'inspect', 'confirm', 'inspect'], 'retry authoritative revision');
+check(str_contains($html, 'Withdrawal pending') && str_contains($html, 'Publish approved revision again'),
+    'incomplete confirmation visible even when revisions match');
+ob_start();
+mapping_page();
+$html = ob_get_clean();
+check(!$pending && !str_contains($html, 'Withdrawal pending') && !str_contains($html, 'Publish approved revision again'),
+    'successful confirmation clears pending notice');
+check(purchase_snapshot(first_item($retry)) === $sold, 'historical bundle survives confirmed removal');
 echo "WooCommerce administration recovery passed.\n";

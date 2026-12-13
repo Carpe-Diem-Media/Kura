@@ -747,11 +747,34 @@ defmodule Kura.LibraryTest do
     assert {:error, _} = Ash.update(inactive, %{}, action: :reactivate, actor: actor(:reactivate))
     assert {:ok, %{revision: 3}} = mapping(%{args | expected_revision: 2}, operator)
     assert Enum.all?(Ash.read!(ProductMapping, actor: actor(:read)), &(&1.status == :active))
-    assert {:ok, _} = update(publication, :archive)
+    buyer = user(61)
+    assert {:ok, _} = purchase(scope, buyer, 61)
+    assert {:error, blocked} = update(publication, :archive)
+    assert Exception.message(blocked) =~ "Withdraw and confirm"
 
-    assert {:ok, %{scope_ids: [], revision: 4}} =
+    assert {:ok, %{scope_ids: [], revision: 4, withdrawal_pending: true}} =
              mapping(%{args | expected_revision: 3, scope_ids: []}, operator)
 
+    confirm = actor(:confirm_offer)
+    receipt = Map.merge(key, %{expected_revision: 4, scope_ids: []})
+    assert {:error, _} = mapping(%{receipt | expected_revision: 3}, confirm)
+    assert {:error, _} = mapping(%{receipt | scope_ids: sold}, confirm)
+    assert {:ok, _} = mapping(receipt, confirm)
+    # The variation remains independently effective.
+    assert {:error, _} = update(publication, :archive)
+    variation = %{args | wp_variation_id: 7, expected_revision: 1, scope_ids: []}
+    assert {:ok, %{withdrawal_pending: true}} = mapping(variation, operator)
+    assert {:error, _} = update(publication, :archive)
+
+    assert {:ok, %{withdrawal_pending: true}} =
+             mapping(%{key | wp_variation_id: 7}, actor(:inspect_offer))
+
+    assert {:ok, %{withdrawal_pending: false}} =
+             mapping(%{receipt | wp_variation_id: 7, expected_revision: 2}, confirm)
+
+    assert {:ok, %{status: :archived}} = update(publication, :archive)
+    assert [owned_scope] = owned(buyer)
+    assert owned_scope.id == scope.id
     assert {:error, _} = mapping(%{args | expected_revision: 4}, operator)
 
     assert Enum.any?(

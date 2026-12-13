@@ -23,7 +23,11 @@ defmodule KuraWeb.MappingController do
          true <- is_integer(time) and abs(System.system_time(:second) - time) <= 60,
          true <- is_integer(id) and id > 0 and is_map(offer),
          action when not is_nil(action) <-
-           %{"inspect" => :inspect_offer, "replace" => :replace_offer}[command] do
+           %{
+             "inspect" => :inspect_offer,
+             "replace" => :replace_offer,
+             "confirm" => :confirm_offer
+           }[command] do
       actor = %Actor{kind: :operator, action: action, ref: "wp:#{id}", source_site: site}
       input = Ash.ActionInput.for_action(ProductMapping, action, offer, actor: actor)
 

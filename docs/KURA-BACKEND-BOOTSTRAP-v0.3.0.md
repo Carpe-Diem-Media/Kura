@@ -70,7 +70,7 @@ Notation: `!` = required/non-null; `?` = nullable. `uuid` = PostgreSQL native UU
 | PublicationFile | scope_id uuid!, version integer! (>0), object_key text!, mime_type text!, size_bytes bigint! (>0), sha256 text? (required for verified/available/retired; exactly 64 lower-case hex), status pending/verified/available/rejected/retired!, verified_at time?, available_at time?, retired_at time?, retirement_reason text? |
 | Entitlement | user_id uuid!, scope_id uuid!, source_site text!, source_kind purchase/manual/free!, source_ref text!, wp_order_id bigint?, wp_order_item_id bigint?, status active/revoked!, granted_at time!, revoked_at time?, revocation_reason text?, operator_block boolean! default false |
 | EntitlementChange | entitlement_id uuid!, kind grant/revoke/restore/correct_owner!, actor_kind integration/operator/system!, actor_ref text!, reason text!, correlation_ref text!, old_user_id uuid?, new_user_id uuid!, old_status active/revoked?, new_status active/revoked! |
-| ProductMapping | source_site text!, wp_product_id bigint!, wp_variation_id bigint! default 0, scope_id uuid!, status active/inactive! |
+| ProductMapping | source_site text!, wp_product_id bigint!, wp_variation_id bigint! default 0, scope_id uuid!, status active/inactive!, withdrawal_confirmed boolean! default false |
 | MappingRevision | source_site text!, wp_product_id bigint!, wp_variation_id bigint!, revision bigint!, scope_ids uuid[]!, operator text!, reason text!, inserted_at timestamp! |
 | OrderSync | source_site text!, wp_order_id bigint!, last_snapshot_hash text?, last_synced_at time? |
 | IntegrationEvent | source_site text!, external_event_id text!, event_type text!, wp_order_id bigint!, payload_hash text!, status received/retryable/applied/rejected/exhausted!, attempt_count integer! default 0, last_error_code text?, processed_at time?, replay_of_id uuid? self FK |
@@ -117,7 +117,7 @@ AshStateMachine extension on User, Publication, PublicationFile, Entitlement, Pr
 | User | sync_profile, read_self | No identity mutation; account ownership/policy |
 | Publication | create_draft → draft; edit_metadata | Authorized operator; stable ID, title valid |
 | Publication | publish: draft → published; republish: archived → published | At least one current verified available file and valid metadata; record time |
-| Publication | archive: published → archived | Stop new catalogue assignments, preserve prior sold rights and existing downloads |
+| Publication | archive: published → archived | Lock the publication and reject active mappings or unconfirmed withdrawals. Preserve prior sold rights and existing downloads. |
 | Scope | create_scope; read | Operator, stable format/rights key; no generic update/delete; maps and grants must reference valid scope |
 | File | create_upload → pending | Authorized scope, immutable unique object key/version; expected MIME/size |
 | File | verify: pending → verified | Confirm actual R2 bytes/hash/format with bounded verification, trusted metadata; HEAD/ETag alone is insufficient SHA-256 proof |
@@ -130,7 +130,7 @@ AshStateMachine extension on User, Publication, PublicationFile, Entitlement, Pr
 | Entitlement | restore: revoked → active | Explicit verified correction, clear block only by authorized operator; audit; old event cannot restore |
 | Entitlement | correct_owner (same state) | Verified approved ownership transfer, matching source site, lock source/grant, audit old/new user and invalidate old effective access; no ordinary reconciliation reassignment |
 | EntitlementChange | record_change | Internal only within grant transaction; append-only; no status lifecycle |
-| ProductMapping | create_mapping → active; deactivate: active → inactive; reactivate: inactive → active | Only through operator replace_offer. Lock the offer, check the expected revision and lock published parents for the selected scopes. Record the full revision in the same transaction. Keep submitted scope snapshots immutable. |
+| ProductMapping | create_mapping → active; deactivate: active → inactive; reactivate: inactive → active | Only through operator replace_offer. Lock the offer, check the expected revision and lock published parents for the selected scopes. Record the full revision in the same transaction. After local readback, confirm_offer verifies the revision and complete set under the offer lock before confirming inactive rows. Keep submitted scope snapshots immutable. |
 | OrderSync | ensure_order, record_applied | Only verified integration/worker; upsert identity without resetting metadata; lock before canonical read; metadata updates atomically with grants/event |
 | IntegrationEvent | receive → received | Valid raw HMAC, source/event/order, payload hash; idempotent receipt; conflicting reuse rejected without mutating original |
 | IntegrationEvent | apply: received/retryable → applied | Latest authoritative snapshot under per-order serialization; transaction commits grants, audit, order metadata and applied status together |

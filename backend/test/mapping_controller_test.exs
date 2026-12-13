@@ -23,6 +23,15 @@ defmodule KuraWeb.MappingControllerTest do
     assert %{"revision" => 1} = json_response(request(data, key), 200)
     assert request(data, key).status == 409
 
+    receipt = %{
+      data
+      | command: "confirm",
+        offer: Map.delete(%{data.offer | expected_revision: 1}, :reason)
+    }
+
+    assert request(receipt, "wrong").status == 401
+    assert %{"withdrawal_pending" => false} = json_response(request(receipt, key), 200)
+
     inspect_data = %{
       data
       | command: "inspect",
