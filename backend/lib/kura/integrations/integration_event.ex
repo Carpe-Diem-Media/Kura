@@ -57,7 +57,8 @@ defmodule Kura.Integrations.IntegrationEvent do
         :wp_user_id,
         :payload_hash,
         :replay_of_id,
-        :approved_by
+        :approved_by,
+        :operator_reason
       ]
     end
 
@@ -103,6 +104,7 @@ defmodule Kura.Integrations.IntegrationEvent do
     attribute :processed_at, :utc_datetime_usec
     attribute :job_id, :integer
     attribute :approved_by, :string
+    attribute :operator_reason, :string
     timestamps()
   end
 

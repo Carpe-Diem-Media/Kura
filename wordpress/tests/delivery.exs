@@ -96,6 +96,13 @@ defmodule Kura.DeliveryProof do
     assert [%{status: :active}, %{status: :active}] =
              Ash.read!(Kura.Library.Entitlement, authorize?: false)
 
+    deliver(port)
+
+    assert [%{status: :revoked}, %{status: :revoked}] =
+             Ash.read!(Kura.Library.Entitlement, authorize?: false)
+
+    assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) == 4
+
     assert_receive {^port, {:exit_status, 0}}, 20_000
   end
 

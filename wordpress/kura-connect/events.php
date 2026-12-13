@@ -81,7 +81,7 @@ function repair_events(): void {
     foreach ($ids as $id) if (!as_has_scheduled_action('kura_deliver_event', [$id], 'kura')) as_enqueue_async_action('kura_deliver_event', [$id], 'kura');
     // Advance bounded pages, then wrap so changes behind the cursor are revisited.
     $page = max(1, (int) get_option('kura_repair_page', 1));
-    $orders = wc_get_orders(['limit' => 100, 'page' => $page, 'orderby' => 'ID', 'order' => 'ASC', 'return' => 'ids']);
+    $orders = wc_get_orders(['limit' => 100, 'offset' => ($page - 1) * 50, 'orderby' => 'ID', 'order' => 'ASC', 'return' => 'ids']);
     foreach ($orders as $id) notify_order((int) $id);
     update_option('kura_repair_page', count($orders) < 100 ? 1 : $page + 1, false);
 
@@ -110,7 +110,7 @@ function notify_order(int $id): void {
     if (!event_configured()) return;
     $order = wc_get_order($id);
     if (!$order) return;
-    if (!eligible_order($order)) return;
+    if (!eligible_order($order) && get_option('kura_order_marker_' . $id, false) === false) return;
     if ($order->get_customer_id() && $order->is_paid() && fixture_settled($order)) {
         remember_reader($order->get_customer_id());
     }
@@ -119,7 +119,9 @@ function notify_order(int $id): void {
         $sold = purchase_snapshot($item);
         $lines[] = [$item->get_id(), line_identity($item), $sold];
     }
-    $marker = hash('sha256', serialize([fixture_settled($order), $order->get_status(), $order->get_customer_id(), $order->get_date_paid()?->getTimestamp(), $order->get_total_refunded(), $lines]));
+    $refunds = refund_evidence($order);
+    if ($refunds === null) return;
+    $marker = hash('sha256', serialize([fixture_settled($order), $order->get_status(), $order->get_customer_id(), $order->get_date_paid()?->getTimestamp(), $refunds, $lines]));
     $key = 'kura_order_marker_' . $id;
     if (get_option($key) !== $marker && queue_event('order.changed', $id)) update_option($key, $marker, false);
 }
@@ -145,6 +147,20 @@ foreach (['woocommerce_payment_complete', 'woocommerce_order_status_changed', 'w
         }
     });
 }
+add_action('woocommerce_update_order_refund', static function ($id, $refund) {
+    try {
+        if ($refund instanceof \WC_Order_Refund) notify_order((int) $refund->get_parent_id());
+    } catch (\Throwable $failure) {
+        error_log('Kura order notification deferred to repair');
+    }
+}, 20, 2);
+add_action('woocommerce_refund_deleted', static function ($refund_id, $order_id) {
+    try {
+        notify_order((int) $order_id);
+    } catch (\Throwable $failure) {
+        error_log('Kura order notification deferred to repair');
+    }
+}, 20, 2);
 foreach (['profile_update', 'deleted_user', 'wp_set_password'] as $hook) {
     add_action($hook, static function ($first, $second = null) use ($hook) {
         $id = (int) ($hook === 'wp_set_password' ? $second : $first);
@@ -189,10 +205,12 @@ function canonical_snapshot(array $event): ?array {
             'quantity' => $item->get_quantity(), 'state' => $sold['state'], 'revision' => $sold['revision'] ?? null, 'scope_ids' => $sold['scope_ids'] ?? []];
     }
     if ($remaining) return null;
+    $refunds = refund_evidence($order);
+    if ($refunds === null) return null;
     $settled = fixture_enabled() && fixture_settled($order);
     return $base + ['wp_order_id' => $order->get_id(), 'wp_user_id' => $id, 'status' => $order->get_status(),
-        'paid' => $order->is_paid(), 'refunded' => count($order->get_refunds()) > 0, 'settled' => $settled,
-        'line_count' => count($lines), 'lines' => $lines, 'account' => $account];
+        'paid' => $order->is_paid(), 'refunded' => $refunds['count'] > 0, 'settled' => $settled,
+        'line_count' => count($lines), 'lines' => $lines, 'refunds' => $refunds, 'account' => $account];
 }
 function valid_event(array $event): bool {
     $type = $event['type'] ?? null;

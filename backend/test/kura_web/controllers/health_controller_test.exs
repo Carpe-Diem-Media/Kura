@@ -8,6 +8,7 @@ defmodule KuraWeb.HealthControllerTest do
              [
                post: "/v1/integrations/woocommerce/events",
                post: "/v1/staff/offer",
+               post: "/v1/staff/integration",
                post: "/v1/auth/start",
                post: "/v1/auth/exchange",
                post: "/v1/auth/logout",
