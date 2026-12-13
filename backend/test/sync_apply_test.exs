@@ -324,4 +324,95 @@ defmodule Kura.SyncApplyTest do
       assert [] == Ash.read!(resource, authorize?: false)
     end
   end
+
+  test "early account changes converge at first verified sign-in without reopening receipts" do
+    early = event("account.changed", 17, %{"complete" => true, "account" => account()})
+    unrelated = event("account.changed", 18, %{"complete" => true, "account" => account(18)})
+    assert early.status == :rejected and early.last_error_code == "unknown_reader"
+    assert Ash.read!(User, authorize?: false) == []
+    actor = %VerifiedEvent{source_site: "fixture", wp_user_id: 17, action: :register_verified}
+    Req.Test.stub(Kura.Integrations.Snapshot, &Plug.Conn.send_resp(&1, 503, ""))
+    assert {:error, :denied} = Session.issue(actor, System.system_time(:microsecond))
+    assert Ash.read!(User, authorize?: false) == []
+
+    disabled = Map.merge(account(), %{"security_revision" => 3, "access" => "disabled"})
+    stub_account(early, disabled)
+    assert {:error, :denied} = Session.issue(actor, System.system_time(:microsecond))
+    assert Ash.read!(User, authorize?: false) == []
+
+    current =
+      Map.merge(account(), %{
+        "security_revision" => 4,
+        "reactivated_at_revision" => 4,
+        "display_name" => "Current"
+      })
+
+    stub_account(early, current)
+    assert {:ok, token} = Session.issue(actor, System.system_time(:microsecond))
+
+    assert {:ok, %{last_security_revision: 4, display_name: "Current", wp_user_id: 17}} =
+             Session.authenticate(token)
+
+    assert [_] = Ash.read!(User, authorize?: false)
+
+    assert event("account.changed", 17, %{"complete" => true, "account" => current}).status ==
+             :applied
+
+    assert {:ok, %{last_security_revision: 4}} = Session.authenticate(token)
+
+    for receipt <- [early, unrelated] do
+      assert Ash.get!(IntegrationEvent, receipt.id, authorize?: false).status == :rejected
+    end
+  end
+
+  defp stub_account(receipt, account) do
+    Req.Test.stub(Kura.Integrations.Snapshot, fn conn ->
+      Req.Test.json(
+        conn,
+        Map.merge(Receipts.message(receipt), %{complete: true, account: account})
+      )
+    end)
+  end
+
+  test "purchase enrollment checks the early account change even when the order read is older" do
+    id = scope()
+    early = event("account.changed", 17, %{"complete" => true, "account" => account()})
+    assert early.status == :rejected
+    latest = Map.merge(account(), %{"security_revision" => 5, "email" => "latest@example.test"})
+
+    raw =
+      Jason.encode!(%{
+        event_id: Ecto.UUID.generate(),
+        type: "order.changed",
+        source_site: "fixture",
+        wp_order_id: 42
+      })
+
+    {:ok, receipt} = Receipts.receive_event(raw)
+
+    Req.Test.stub(Kura.Integrations.Snapshot, fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      message = Jason.decode!(body)
+
+      data =
+        case message["type"] do
+          "order.changed" -> order(id)
+          "account.changed" -> %{"account" => latest, "complete" => true}
+        end
+
+      Req.Test.json(conn, Map.merge(message, data))
+    end)
+
+    assert :ok =
+             Worker.perform(%Oban.Job{
+               id: receipt.job_id,
+               args: %{"event_id" => receipt.id},
+               attempt: 1
+             })
+
+    assert [%{last_security_revision: 5, email: email}] = Ash.read!(User, authorize?: false)
+    assert to_string(email) == "latest@example.test"
+    assert [_] = Ash.read!(Entitlement, authorize?: false)
+    assert [] == Ash.read!(Kura.Accounts.Token, authorize?: false)
+  end
 end

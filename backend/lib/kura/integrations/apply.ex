@@ -2,7 +2,7 @@ defmodule Kura.Integrations.Apply do
   @moduledoc false
   require Ash.Query
   alias Kura.Accounts.{User, VerifiedEvent}
-  alias Kura.Integrations.MappingRevision
+  alias Kura.Integrations.{IntegrationEvent, MappingRevision, Snapshot}
   alias Kura.Library.{Actor, Entitlement}
   alias Kura.Repo
 
@@ -10,8 +10,7 @@ defmodule Kura.Integrations.Apply do
   # with these changes. Snapshots come only from the configured adapter.
   def run(%{event_type: "account.changed"} = event, nil, snapshot) do
     with {:ok, account} <- account(snapshot["account"], event.wp_user_id),
-         {:ok, user} <- find_or_register(event.source_site, account, true),
-         {:ok, _} <- apply_account(user, account, event.source_site, true) do
+         {:ok, _} <- sync_reader(event.source_site, account, true) do
       :ok
     end
   end
@@ -27,9 +26,7 @@ defmodule Kura.Integrations.Apply do
              snapshot["refunded"] == false and Enum.any?(lines, &(&1["state"] == "reader")),
          hash <- snapshot_hash(snapshot["wp_user_id"], lines),
          true <- is_nil(sync.last_snapshot_hash) or sync.last_snapshot_hash == hash,
-         {:ok, user} <- find_or_register(event.source_site, account, false),
-         true <- user.status == :active,
-         {:ok, user} <- apply_account(user, account, event.source_site, false),
+         {:ok, user} <- sync_reader(event.source_site, account, false),
          :ok <- apply_grants(event, user, lines) do
       Ash.update!(sync, %{last_snapshot_hash: hash, last_synced_at: DateTime.utc_now()},
         action: :record_applied,
@@ -39,7 +36,7 @@ defmodule Kura.Integrations.Apply do
       :ok
     else
       false -> {:error, :invalid_snapshot}
-      {:error, reason} -> {:error, reason}
+      {kind, _} = result when kind in [:retry, :error] -> result
     end
   end
 
@@ -66,7 +63,7 @@ defmodule Kura.Integrations.Apply do
 
   defp account(_, _), do: {:error, :invalid_account}
 
-  defp find_or_register(site, account, account_event?) do
+  defp sync_reader(site, account, account_event?) do
     id = account["wp_user_id"]
     Repo.query!("SELECT pg_advisory_xact_lock($1::bigint)", [id])
     actor = %VerifiedEvent{source_site: site, wp_user_id: id, action: :for_session}
@@ -76,21 +73,55 @@ defmodule Kura.Integrations.Apply do
         {:error, :unknown_reader}
 
       {:ok, nil} ->
-        attrs = %{
-          email: account["email"],
-          display_name: account["display_name"],
-          last_security_revision: account["security_revision"]
-        }
+        register(%{actor | action: :register_verified}, account)
 
-        {:ok,
-         Ash.create!(User, attrs,
-           action: :register_verified,
-           actor: %{actor | action: :register_verified}
-         )}
+      {:ok, %User{status: :disabled}} when not account_event? ->
+        {:error, :account_inactive}
 
-      result ->
-        result
+      {:ok, user} ->
+        apply_account(user, account, site, account_event?)
+
+      {:error, _} ->
+        {:retry, :reader_unavailable}
     end
+  end
+
+  # Both callers hold the registration lock. An earlier account notification
+  # may already be terminal, so use it to read current state without replaying it.
+  def register(%VerifiedEvent{action: :register_verified} = actor, purchase \\ nil) do
+    prior =
+      IntegrationEvent
+      |> Ash.Query.filter(source_site == ^actor.source_site and wp_user_id == ^actor.wp_user_id)
+      |> Ash.Query.limit(1)
+      |> Ash.read_one!(authorize?: false)
+
+    with {:ok, current} <- enrollment_account(prior, purchase),
+         {:ok, attrs} <- enrollment_attributes(current) do
+      Ash.create(User, attrs, action: :register_verified, actor: actor)
+    end
+  end
+
+  defp enrollment_account(nil, purchase), do: {:ok, purchase}
+
+  defp enrollment_account(prior, purchase) do
+    with {:ok, snapshot} <- Snapshot.fetch(prior),
+         {:ok, current} <- account(snapshot["account"], prior.wp_user_id) do
+      if purchase && current["security_revision"] < purchase["security_revision"],
+        do: {:retry, :stale_account},
+        else: {:ok, current}
+    end
+  end
+
+  defp enrollment_attributes(nil), do: {:ok, %{}}
+  defp enrollment_attributes(%{"access" => "disabled"}), do: {:error, :account_inactive}
+
+  defp enrollment_attributes(account) do
+    {:ok,
+     %{
+       email: account["email"],
+       display_name: account["display_name"],
+       last_security_revision: account["security_revision"]
+     }}
   end
 
   defp apply_account(user, account, site, account_event?) do
