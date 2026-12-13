@@ -1,0 +1,62 @@
+# Kura reader lab
+
+This standalone Flutter experiment opens local EPUB, PDF and MP3 fixtures. It has no accounts, API, signing secrets or paid content. Profiles 1 and 2 simulate separate local libraries. Use debug builds only. Do not distribute the lab or load customer data.
+
+## Run on Android
+
+From `app/`, use Flutter 3.50.3 with Dart 3.14.3, Android SDK 37 and a configured Android toolchain. The minimum Android API is 24. The generator uses Python 3.11+, ReportLab, Pillow and ffmpeg. Use an explicit device serial from `adb devices`.
+
+```bash
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter test
+flutter build apk --debug
+adb -s "$SERIAL" install -r build/app/outputs/flutter-apk/app-debug.apk
+fixtures=$(mktemp -d)
+uv run --no-project --with reportlab --with pillow python tool/fixtures.py "$fixtures"
+bash tool/load_android.sh "$SERIAL" "$fixtures" 1
+adb -s "$SERIAL" shell am start -n za.co.kura.reader_lab/.MainActivity
+```
+
+The generator creates six original samples outside Git. The illustrated EPUB has three chapters. The Bible-style EPUB has 66 books, 1,320 chapters and 39,600 numbered paragraphs with a nested table of contents. The PDFs contain 120 text and vector pages or 48 distinct 1500 × 2000 illustrations. Both 96 kbps MP3s play a quiet cue every five seconds.
+
+The loader streams each fixture and its SHA-256 sidecar to the debug app's private cache through `run-as`. It does not stage files in public storage. Leave profile 2 empty to check isolation, then load the same set there to check independent positions. For a corruption check, truncate a copy outside the repository, retain the original sidecar and reload it. Restore the intact set after the check.
+
+## Run on iOS
+
+Use Xcode on macOS with Swift Package Manager and an iOS 15+ target. Select a development team locally and run the Runner scheme. Install the generated fixtures and sidecars in the debug container at `Library/Caches/lab/1/` with the app stopped. For a simulator use `xcrun simctl get_app_container booted za.co.kura.readerLab data` to locate the container. Enable airplane mode before reopening. Physical device evidence is required separately.
+
+## What to verify
+
+- Open each sample offline. Change EPUB chapter, type size and colours. Navigate PDF pages. Check VoiceOver or TalkBack, large text and clear error recovery.
+- Seek and change speed. Test lock-screen controls, interruptions and Bluetooth. Close the player before switching profiles. Force termination and check the restored position after relaunch.
+- Confirm the database key changes with the profile, file name or digest. Hashing uses a stream. Sidecars detect accidental damage and provide no authenticity guarantee.
+- The lab uses disposable app caches for fixtures and SQLite positions. The OS may evict them. Verify backup and transfer exclusions, access from another app, iOS protection after first unlock, low storage and cleanup on real devices. Additional encryption remains unevaluated.
+- Record device, OS, fixture size, cold and warm times and peak memory. The debug logs distinguish preparation from the Readium ready signal. Confirm visible content separately. Sample memory with `adb -s "$SERIAL" shell dumpsys meminfo za.co.kura.reader_lab` or Instruments.
+
+## Engine and compatibility questions
+
+The first candidate is `flutter_readium` 0.10.2 for both visual formats. MP3 uses `just_audio` 0.10.6 with `just_audio_background` 0.0.1-beta.17. See [the lockfile](pubspec.lock) for transitive versions. Engine selection and minimum production OS versions await device results.
+
+The previous reader has a separate Bible book, chapter and verse selector, reference aliases, indexed fragment destinations and per-book locator storage. Its catalogue bookmark action uses a wishlist. Confirm whether users also have in-book bookmarks, highlights or notes before planning migration. Validate those destinations against an authorized Bible edition and verify continuity across edition changes. No legacy publications or private indexes belong in this repository.
+
+## Android lab observations, 13 December 2026
+
+The debug APK opened all six samples on an Android 16 API 36 x86-64 emulator with 2 GB RAM in airplane mode and a Samsung SM-N770F running Android 13 API 33 on ARM64. The phone kept its existing network settings. The emulator restored all six positions after force-stop and relaunch while still offline.
+
+| Sample | Emulator first open | Emulator after restart | Emulator restored position | Samsung first open |
+| --- | ---: | ---: | --- | ---: |
+| Illustrated EPUB | 1,248 ms | 1,388 ms | Chapter 3 | 3,140 ms |
+| Nested EPUB | 1,374 ms | 1,636 ms | Book 2, chapter 6 | 3,617 ms |
+| Text PDF | 261 ms | 281 ms | Page 3 | 796 ms |
+| Illustrated PDF (35 MB) | 1,044 ms | 1,072 ms | Page 3 | 2,290 ms |
+| 45-second MP3 | 216 ms | 359 ms | 00:22 | 898 ms |
+| One-hour MP3 (43 MB) | 1,198 ms | 757 ms | 37:25 | 2,120 ms |
+
+Each timing covers one tap through streamed hash verification to Readium ready or audio prepared. It excludes app startup. The Samsung took 4,945 ms to reopen the nested EPUB. The largest process PSS samples came from the illustrated PDF at 554 MiB on the emulator and 697 MiB on the Samsung. These snapshots cannot establish peak usage. Profile the PDF and nested EPUB in a release-like build before setting performance budgets.
+
+Both devices supported chapter selection, PDF navigation, seeking and background playback at 1.5×. After a media-key pause, the emulator saved the same 2,245,729 ms that Android reported and retained it across force-stop. To repeat, seek into the long track, start playback, press Home, wait for progress and send `adb -s "$SERIAL" shell input keyevent KEYCODE_MEDIA_PAUSE`. Force-stop the lab, relaunch and reopen the track. The Samsung also restored 37:25, the short track at 00:22, book 2 chapter 6 and illustrated PDF page 2. The emulator had no audio output. Playback evidence covers player state and progress.
+
+Earlier emulator checks covered larger EPUB text, night mode, keyboard activation and the shelf at 150% text scaling. The shell outside the app UID could not read the EPUB. An empty second profile reported a missing file. A truncated EPUB failed verification. Reloading intact bytes opened chapter one in profile 2 while profile 1 retained chapter three.
+
+These results support continuing backend development. Release validation still requires physical Android trials offline, iOS runtime testing, representative licensed publications and spoken audio, audible playback and lock-screen controls, Bluetooth, interruptions, assistive technology, storage and backup checks, and peak memory measurements.

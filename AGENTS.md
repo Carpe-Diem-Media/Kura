@@ -1,6 +1,6 @@
 # Working on Kura
 
-Keep this repository focused on the Elixir backend. The Flutter reader consumes its API.
+Keep the Elixir backend in `backend/`. The standalone KURA-01 Flutter reader lab lives in `app/` and must work without the backend. Use synthetic fixtures and keep licensed files and device data outside Git.
 
 - Use Phoenix for HTTP endpoints and Ash for domain actions and authorization.
 - Verify purchases with WooCommerce before granting access to paid content. Never trust a purchase claim from the Flutter client alone.

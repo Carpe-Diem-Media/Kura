@@ -1,0 +1,13 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "ignoreRepositories": ["backend/deps"],
+  "scripts": [
+    {
+      "name": "Prepare Kura worktree",
+      "command": "devcore-project render && devcore-project doctor",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    }
+  ]
+}

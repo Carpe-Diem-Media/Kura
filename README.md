@@ -2,6 +2,8 @@
 
 Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. Only the health endpoints are public. WordPress identity exchange, purchases and private file delivery are deferred.
 
+The [standalone Flutter reader lab](app/README.md) runs without this API.
+
 ## Prerequisites
 
 Kura requires Elixir 1.18 or later in the 1.x series. The foundation was built with Elixir and Mix 1.19.3, Erlang/OTP 28.1.1, Hex 2.6.0, Rebar3 3.28.0 and PostgreSQL 18.6. Use PostgreSQL 18 for the UUID checks. The original generators were phx_new 1.8.18 and igniter_new 0.5.35. Existing checkouts only need the build tools, a C compiler for native dependencies and DevCore. [mix.lock](backend/mix.lock) pins the dependency set.
@@ -23,7 +25,7 @@ Run `devcore-project doctor` first. If Kura has not been provisioned, review `de
 
 ### New worktree on a provisioned workstation
 
-Each checkout needs its own ignored environment files. Generate them from DevCore's existing credentials.
+The [T3 worktree action](t3.json) runs these commands on creation when enabled. If the action is skipped, run them manually. Each checkout needs its own ignored environment files. Generate them from DevCore's existing credentials.
 
 ```bash
 devcore-project render

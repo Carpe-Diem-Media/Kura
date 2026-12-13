@@ -1,0 +1,27 @@
+name: reader_lab
+description: "Standalone Kura offline reader experiments."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  material_ui: ^1.1.0
+  flutter_readium: 0.10.2
+  just_audio: ^0.10.5
+  just_audio_background: ^0.0.1-beta.17
+  path_provider: ^2.1.5
+  sqflite: ^2.4.2
+  crypto: ^3.0.6
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
