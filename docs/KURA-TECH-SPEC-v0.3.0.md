@@ -147,14 +147,14 @@ If an operation spans file storage and SQLite, use idempotent recovery on restar
 
 ## 4. Authentication and authorization
 
-### 4.1 Proposed identity flow (confirm in KURA-03)
+### 4.1 WordPress identity — approved KURA-03A local proof
 
-Prefer the existing WordPress identity experience in an OS browser authentication session using a standard authorization-code pattern with PKCE (S256), state and an exact registered verified app/universal-link callback. Prefer a maintained compatible OAuth/OIDC integration if one already exists. Otherwise the WordPress plugin exposes only the minimal consent/login handoff and single-use exchange; do not build a full general-purpose identity provider.
+Use the existing WordPress browser login and recovery. The reader generates an RFC 7636 verifier and sends only its S256 challenge to `POST /v1/auth/start`. Retain the returned state with the verifier. Open the supplied URL in the OS browser. Kura signs the nonce, start time, site, single client, exact claimed HTTPS callback and challenge. The transaction lasts ten minutes.
 
-- The existing WordPress login verifies the account; no user password is passed to or persisted by the Flutter reader or its backend. Password recovery stays with the existing identity authority.
-- A short-lived, one-time authorization code bound to the redirect and PKCE challenge is exchanged through the backend; redeem atomically, reject reuse, wrong verifier, wrong state and mismatched callback. Use a vetted implementation; validate the actual end-to-end flow before selection.
-- The reader backend binds a server-verified immutable WordPress user ID to the local user; never accept a client-submitted ID/email as identity evidence.
-- AshAuthentication issues and validates revocable bearer tokens with stored-token presence required. Candidate minimal v1: fixed-expiry bearer per installation/sign-in, proposed maximum 30 days, browser reauthentication on expiry; no custom refresh initially. Long-lived token risk and sign-in experience require product/security approval at KURA-03. Current AshAuthentication stable does not implement rotating refresh natively. If short-lived access plus silent refresh is required, add a reviewed session-family/hashed refresh ledger (earlier 15 min/30 day/90 day candidate) with atomic rotation and replay detection; do not build two authentication systems. See KURA-BOOT-001. Use OS Keychain/Keystore-backed storage, not shared preferences.
+WordPress requires an authenticated user and a separate confirmation nonce. It issues a random 256-bit code after confirmation and stores only its digest, user ID, credential-bound transaction digest and 90-second deadline. The callback fragment carries code and state. The app must compare state against the initiating transaction before sending code, state and verifier to Kura. Kura checks the signature and bindings, then signs the exact timestamped JSON body of a back-channel HTTPS POST to `/wp-json/kura/v1/redeem` using domain-separated HMAC-SHA256. No redirects or automatic retries. WordPress checks request freshness (30 seconds), transaction, verifier, current credentials and account status. Only a conditional delete affecting one row releases the identity. Restart on ambiguous failure.
+
+Kura uses only the verified site and WordPress ID. Serialize registration, lock the account through issuance and reject transactions started before the last security change. Require an active subject, framework signature and expiry, stored matching JTI and subject, reader purpose, configured site issuer and reader API audience. The 14-day bearer is local proof only. Store it in OS secure storage. Logout revokes one session. Disable and credential reset revoke all. Reactivation requires new authentication. No refresh endpoint or permanent online lifetime is approved.
+
 - Account disable and credential-reset/security events must reliably reach the reader service and revoke subject tokens; reconcile missed events. Check user active status and token revocation/presence on every private request. Do not require WordPress for every library request. A transient dependency outage is not a confirmed revocation.
 - Every private API action derives the actor from the authenticated session; authorization checks apply to every publication/file ID. Integration and admin endpoints require distinct scoped server credentials, not user tokens.
 
@@ -199,6 +199,7 @@ The following routes are proposed names for KURA-02/03, not a requirement for an
 
 | Method and path | Actor | Responsibility |
 |---|---|---|
+| `POST /v1/auth/start` | Native app | Bind a browser transaction to an S256 challenge. |
 | `POST /v1/auth/exchange` | Native app | Redeem verified code and PKCE verifier; issue session. |
 | `POST /v1/auth/refresh` (conditional) | Native app | Only if the KURA-03 silent rotating refresh design is approved; otherwise not exposed. |
 | `POST /v1/auth/logout` | User session | Revoke session; local logout proceeds even if offline. |

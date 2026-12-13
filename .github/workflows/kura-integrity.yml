@@ -44,6 +44,7 @@ jobs:
         working-directory: backend
         run: |
           time mix check.deep
+          mix run ../wordpress/tests/bridge.exs
           test -z "$(git status --porcelain --untracked-files=all -- .)"
           echo "Backend passed on $GITHUB_SHA in ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           echo "verified=$GITHUB_SHA" >> "$GITHUB_OUTPUT"

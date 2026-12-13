@@ -62,7 +62,7 @@ Notation: `!` = required/non-null; `?` = nullable. `uuid` = PostgreSQL native UU
 
 | Resource | Fields beyond common columns |
 |---|---|
-| User | source_site text!, wp_user_id bigint!, email ci_string?, display_name text?, status active/disabled!, disabled_at time? |
+| User | source_site text!, wp_user_id bigint!, email ci_string?, display_name text?, status active/disabled!, disabled_at time?, security_changed_at time? |
 | Token | Framework-generated token metadata (JTI, subject, purpose, expiry and any framework-required fields); verify actual generated columns/indexes; no raw token storage or hand-maintained duplicate schema. |
 | Publication | title text!, author text?, description text?, cover_url text?, language text! (default af), status draft/published/archived!, published_at time?, archived_at time? |
 | PublicationScope | publication_id uuid!, key text!, format epub/pdf/mp3!; immutable publication/key/format; no status unless a later requirement warrants one |
@@ -109,6 +109,7 @@ AshStateMachine extension on User, Publication, PublicationFile, Entitlement, Pr
 |---|---|---|
 | User | register_verified → active | Verified WP identity, unique source; update only allowed profile fields on repeated exchange |
 | User | disable: active → disabled | Verified WP security event or operator; revoke subject tokens, stop online access; preserve grants |
+| User | credential_reset: status unchanged | Verified event for this account. Advance security_changed_at and revoke all subject tokens in the same transaction as for disable. |
 | User | reactivate: disabled → active | Verified restoration; never resurrect old tokens |
 | User | sync_profile, read_self | No identity mutation; account ownership/policy |
 | Publication | create_draft → draft; edit_metadata | Authorized operator; stable ID, title valid |

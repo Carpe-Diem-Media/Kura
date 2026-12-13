@@ -5,8 +5,39 @@ defmodule KuraWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :private do
+    plug :private_headers
+  end
+
+  defp private_headers(conn, _) do
+    conn
+    |> put_resp_header("cache-control", "private, no-store")
+    |> put_resp_header("referrer-policy", "no-referrer")
+  end
+
+  pipeline :reader do
+    plug :authenticate
+  end
+
+  defp authenticate(conn, _) do
+    with ["Bearer " <> token] when byte_size(token) <= 4096 <-
+           get_req_header(conn, "authorization"),
+         {:ok, user} <- Kura.Accounts.Session.authenticate(token) do
+      conn |> assign(:current_user, user) |> assign(:reader_token, token)
+    else
+      _ -> conn |> put_status(401) |> json(%{error: "unauthorized"}) |> halt()
+    end
+  end
+
+  scope "/v1/auth", KuraWeb do
+    pipe_through [:private, :api]
+    post "/start", AuthController, :start
+    post "/exchange", AuthController, :exchange
+  end
+
   scope "/v1", KuraWeb do
-    pipe_through :api
+    pipe_through [:private, :api, :reader]
+    post "/auth/logout", AuthController, :logout
     get "/library", ReaderController, :library
     post "/files/:id/download", ReaderController, :download
   end

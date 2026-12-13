@@ -349,10 +349,19 @@ defmodule Kura.LibraryTest do
 
   alias Kura.Library.Reader
   import Phoenix.ConnTest
-  import Plug.Conn, only: [assign: 3, get_resp_header: 2]
+  import Plug.Conn, only: [put_req_header: 3, get_resp_header: 2]
   @endpoint KuraWeb.Endpoint
 
-  defp reader(user), do: assign(build_conn(), :current_user, user)
+  defp reader(user) do
+    {:ok, token, _} =
+      AshAuthentication.Jwt.token_for_user(
+        user,
+        %{"kura_issuer" => "fixture", "kura_audience" => "reader-api"},
+        purpose: :reader
+      )
+
+    put_req_header(build_conn(), "authorization", "Bearer " <> token)
+  end
 
   defp new_scope(draft, format) do
     Ash.create!(
