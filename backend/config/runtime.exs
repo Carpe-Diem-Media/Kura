@@ -25,7 +25,15 @@ if config_env() == :dev do
     if File.exists?(path) do
       for line <- File.stream!(path),
           [key, value] <- [String.split(String.trim(line), "=", parts: 2)],
-          key in ["SECRET_KEY_BASE", "TOKEN_SIGNING_SECRET", "WORDPRESS_SITE_ID"],
+          key in [
+            "SECRET_KEY_BASE",
+            "TOKEN_SIGNING_SECRET",
+            "WORDPRESS_SITE_ID",
+            "R2_ENDPOINT",
+            "R2_BUCKET",
+            "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY"
+          ],
           value != "",
           into: %{},
           do: {key, value}
@@ -34,6 +42,14 @@ if config_env() == :dev do
     end
 
   get = fn key -> System.get_env(key) || settings[key] end
+
+  config :kura, :r2,
+    endpoint: get.("R2_ENDPOINT"),
+    bucket: get.("R2_BUCKET"),
+    access_key_id: get.("R2_ACCESS_KEY_ID"),
+    secret_access_key: get.("R2_SECRET_ACCESS_KEY"),
+    ttl: String.to_integer(System.get_env("R2_URL_TTL_SECONDS", "900"))
+
   ephemeral = fn -> Base.encode64(:crypto.strong_rand_bytes(64)) end
   config :kura, KuraWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4015"))]
   config :kura, KuraWeb.Endpoint, secret_key_base: get.("SECRET_KEY_BASE") || ephemeral.()
@@ -52,6 +68,13 @@ if config_env() == :test do
 end
 
 if config_env() == :prod do
+  config :kura, :r2,
+    endpoint: System.get_env("R2_ENDPOINT"),
+    bucket: System.get_env("R2_BUCKET"),
+    access_key_id: System.get_env("R2_ACCESS_KEY_ID"),
+    secret_access_key: System.get_env("R2_SECRET_ACCESS_KEY"),
+    ttl: String.to_integer(System.get_env("R2_URL_TTL_SECONDS", "900"))
+
   config :kura, Kura.Repo, url: System.fetch_env!("DATABASE_URL"), ssl: true
 
   config :kura,

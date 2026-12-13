@@ -54,6 +54,27 @@ defmodule Kura.Library.PublicationFile do
   actions do
     defaults [:read]
 
+    read :authorize_download do
+      get? true
+      argument :file_id, :uuid, allow_nil?: false
+
+      filter expr(
+               id == ^arg(:file_id) and status == :available and not is_nil(verified_at) and
+                 not is_nil(sha256) and
+                 exists(
+                   scope.entitlements,
+                   user_id == ^actor(:id) and user.status == :active and status == :active
+                 )
+             )
+    end
+
+    action :verify_object, :struct do
+      transaction? false
+      constraints instance_of: __MODULE__
+      argument :file_id, :uuid, allow_nil?: false
+      run fn input, _ -> verify_object(input.arguments.file_id) end
+    end
+
     create :create_upload do
       accept [:scope_id, :version, :object_key, :mime_type, :size_bytes]
     end
@@ -96,7 +117,15 @@ defmodule Kura.Library.PublicationFile do
   end
 
   policies do
-    policy action([:verify, :reject]) do
+    policy action(:authorize_download) do
+      authorize_if actor_attribute_equals(:__struct__, Kura.Accounts.User)
+    end
+
+    policy action(:verify) do
+      forbid_if always()
+    end
+
+    policy action([:verify_object, :reject]) do
       authorize_if {Actor, kinds: [:system]}
     end
 
@@ -130,6 +159,21 @@ defmodule Kura.Library.PublicationFile do
   identities do
     identity :object_key, [:object_key]
     identity :scope_version, [:scope_id, :version]
+  end
+
+  # Only the authorized verify_object action enters here. Fetch persisted
+  # identity before I/O and let the state machine guard the final write.
+  defp verify_object(id) do
+    query = Ash.Query.filter(__MODULE__, id == ^id and status == :pending)
+
+    with {:ok, file} <-
+           Ash.read_one(query, load: [:scope], authorize?: false, not_found_error?: true) do
+      case Kura.Library.Verification.inspect_object(file) do
+        {:ok, digest} -> Ash.update(file, %{sha256: digest}, action: :verify, authorize?: false)
+        {:error, :invalid} -> Ash.update(file, %{}, action: :reject, authorize?: false)
+        {:error, :unavailable} -> {:error, "Storage verification unavailable"}
+      end
+    end
   end
 
   # The authorized command owns both writes. A failed release rolls retirement back.
