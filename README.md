@@ -1,6 +1,6 @@
 # Kura
 
-Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. Only the health endpoints are public. The reader endpoints require a server-assigned customer. WordPress identity exchange and purchase synchronization remain deferred.
+Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. The local Kura Connect proof exchanges WordPress browser sign-in for a revocable reader bearer. Purchase synchronization and production activation remain deferred.
 
 The [standalone Flutter reader lab](app/README.md) runs without this API.
 
@@ -74,11 +74,11 @@ KURA-02A can proceed alongside KURA-01. Complete both before the library phase. 
 
 ## Authentication dependency review
 
-MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is resolved by AshAuthentication 5.0.0-rc.22 and Assent 0.4.0. The Apple callback fix shipped in Assent 0.3.2. No exception is needed. Authentication strategies remain disabled. Run `python3 tools/ci/hex_security_audit.py` from the root again before activating authentication in KURA-03.
+MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is resolved by AshAuthentication 5.0.0-rc.22 and Assent 0.4.0. The Apple callback fix shipped in Assent 0.3.2. No exception is needed. Run `python3 tools/ci/hex_security_audit.py` from the root to audit the locked packages.
 
 ## Owned library and private downloads
 
-`GET /v1/library` returns a complete snapshot grouped by publication. A successful empty array clears prior rights. Keep the last valid snapshot on failed reads. An unavailable scope has no downloadable file. `POST /v1/files/:id/download` checks the exact current version and returns `file_id`, version, MIME type, byte count, SHA-256, URL and expiry. Both endpoints require a trusted `current_user` assign. Only tests supply it in this slice. Neither endpoint accepts identity from HTTP parameters.
+`GET /v1/library` returns a complete snapshot grouped by publication. A successful empty array clears prior rights. Keep the last valid snapshot on failed reads. An unavailable scope has no downloadable file. `POST /v1/files/:id/download` checks the exact current version and returns `file_id`, version, MIME type, byte count, SHA-256, URL and expiry. Both endpoints require a stored reader bearer and an active account. Phoenix derives the customer from the token. Neither endpoint accepts identity from HTTP parameters or calls WordPress.
 
 For an approved private development bucket, set `R2_ENDPOINT` to the HTTPS account endpoint without a trailing slash, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the private development file. Use bucket-scoped object read credentials and immutable keys. Never overwrite a verified object. The approved MVP lifetime for a signed GET is 15 minutes (900 seconds). Keep the default for normal downloads. For expiry checks, `R2_URL_TTL_SECONDS` accepts 1 through 900 seconds. Request a new URL through the authorized endpoint after expiry or reconnect. Anyone holding the URL can reuse it until expiry. Keep URLs out of logs. Tests use synthetic credentials and a local Req stub.
 
@@ -93,3 +93,15 @@ The signed authorization binds an account and installation for 30 days. Renew on
 The Ed25519 proof runs only in test support. Production authentication remains a separate KURA-03 decision. Clock rollback must never extend authorization. Clock anomaly handling and physical-device protection still need validation.
 
 The approved baseline requires OS-protected app-private storage, secure credentials, account isolation, integrity checks and no export. Verify protection on devices in KURA-04 and confirm any additional encryption or DRM required by publishing rights before release.
+
+## KURA-03A local identity proof
+
+After the TEST checks above, run the isolated WordPress proof from the repository root with Docker available.
+
+```sh
+devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/bridge.exs'
+```
+
+The proof uses WordPress 6.8.3 with PHP 8.2 and MariaDB 10.11. Docker may need to pull the images. The containers share only loopback, use disposable data and mount the WordPress source directory read-only. The test passes the exact signed request through a private pipe into WordPress REST dispatch. It uses WordPress-generated login cookies to check confirmation, revocation and fresh sign-in. It does not exercise a real browser, TLS or mobile link association. It needs no site credentials. Do not run the fixture PHP directly on a site.
+
+For a separately authorized development installation, only the `wordpress/kura-connect` directory is the plugin. Activation creates the prefixed `kura_codes` table. Supply `KURA_IDENTITY_KEY` (a separate random secret of at least 32 bytes), `KURA_WP_ORIGIN` (HTTPS home origin without trailing slash), and `KURA_CALLBACK` (exact claimed HTTPS URL without query or fragment) as private WordPress constants and Kura development variables. Match WordPress `KURA_SITE` to Kura `WORDPRESS_SITE_ID`. Keep values out of Git. Use the existing private development file for Kura. Do not log authorization headers, authentication bodies, redirects or sign-in URLs. Production exchange is unconfigured pending session approval and reliable account-change delivery.

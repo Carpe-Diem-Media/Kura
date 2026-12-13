@@ -9,6 +9,7 @@ defmodule Kura.Accounts.User do
   authentication do
     tokens do
       enabled? true
+      token_lifetime {14, :days}
       token_resource Kura.Accounts.Token
       signing_secret Kura.Secrets
       store_all_tokens? true
@@ -51,40 +52,53 @@ defmodule Kura.Accounts.User do
       get? true
     end
 
+    read :for_session do
+      get? true
+      filter expr(source_site == ^actor(:source_site) and wp_user_id == ^actor(:wp_user_id))
+      prepare build(lock: "FOR UPDATE")
+    end
+
     create :register_verified do
       accept [:email, :display_name]
       change set_attribute(:source_site, actor(:source_site))
       change set_attribute(:wp_user_id, actor(:wp_user_id))
     end
 
-    update :disable do
-      require_atomic? false
-      accept []
-      change filter(expr(status == :active))
-      change transition_state(:disabled)
-      change set_attribute(:disabled_at, &DateTime.utc_now/0)
+    for action <- [:disable, :credential_reset] do
+      update action do
+        require_atomic? false
+        accept []
+        change set_attribute(:security_changed_at, &DateTime.utc_now/0)
 
-      change after_action(fn _changeset, user, _context ->
-               subject = AshAuthentication.user_to_subject(user)
+        if action == :disable do
+          change filter(expr(status == :active))
+          change transition_state(:disabled)
+          change set_attribute(:disabled_at, &DateTime.utc_now/0)
+        end
 
-               case Ash.bulk_update(
-                      Kura.Accounts.Token,
-                      :revoke_all_stored_for_subject,
-                      %{subject: subject},
-                      strategy: [:atomic],
-                      context: %{private: %{ash_authentication?: true}},
-                      return_errors?: true
-                    ) do
-                 %{status: :success} -> {:ok, user}
-                 %{errors: errors} -> {:error, errors}
-               end
-             end)
+        change after_action(fn _changeset, user, _context ->
+                 subject = AshAuthentication.user_to_subject(user)
+
+                 case Ash.bulk_update(
+                        Kura.Accounts.Token,
+                        :revoke_all_stored_for_subject,
+                        %{subject: subject},
+                        strategy: [:atomic],
+                        context: %{private: %{ash_authentication?: true}},
+                        return_errors?: true
+                      ) do
+                   %{status: :success} -> {:ok, user}
+                   %{errors: errors} -> {:error, errors}
+                 end
+               end)
+      end
     end
 
     update :reactivate do
       accept []
       change filter(expr(status == :disabled))
       change transition_state(:active)
+      change set_attribute(:security_changed_at, &DateTime.utc_now/0)
       change set_attribute(:disabled_at, nil)
     end
   end
@@ -94,11 +108,11 @@ defmodule Kura.Accounts.User do
       authorize_if AshAuthentication.Checks.AshAuthenticationInteraction
     end
 
-    policy action(:register_verified) do
+    policy action([:register_verified, :for_session]) do
       authorize_if Kura.Accounts.VerifiedEvent
     end
 
-    policy action([:disable, :reactivate]) do
+    policy action([:disable, :reactivate, :credential_reset]) do
       forbid_unless Kura.Accounts.VerifiedEvent
       authorize_if expr(wp_user_id == ^actor(:wp_user_id) and source_site == ^actor(:source_site))
     end
@@ -114,6 +128,7 @@ defmodule Kura.Accounts.User do
 
     attribute :email, :ci_string, sensitive?: true
     attribute :display_name, :string, sensitive?: true
+    attribute :security_changed_at, :utc_datetime_usec
     attribute :disabled_at, :utc_datetime_usec
     timestamps()
   end
