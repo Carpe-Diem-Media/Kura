@@ -5,7 +5,7 @@ defmodule Kura.MixProject do
     [
       app: :kura,
       version: "0.1.0",
-      elixir: "~> 1.17",
+      elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
@@ -34,12 +34,12 @@ defmodule Kura.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:req, "~> 0.7"},
+      {:req, "0.8.0-rc.0"},
       {:oban, "~> 2.0"},
       {:ash_oban, "~> 0.10"},
       {:ash_state_machine, "~> 0.3"},
       {:picosat_elixir, "~> 0.2"},
-      {:ash_authentication, "~> 4.0"},
+      {:ash_authentication, "5.0.0-rc.22"},
       {:sourceror, "~> 1.8", only: [:dev, :test]},
       {:ash_phoenix, "~> 2.0"},
       {:ash_postgres, "~> 2.0"},

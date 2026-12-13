@@ -64,8 +64,13 @@ defmodule Kura.AccountsTest do
     {:ok, user} = register()
     {:ok, other} = register(2)
     subject = AshAuthentication.user_to_subject(user)
-    assert {:ok, _} = AshAuthentication.subject_to_user(subject, User)
-    {:ok, _, %{"jti" => jti}} = AshAuthentication.Jwt.token_for_user(user)
+    user_id = user.id
+    {:ok, token, %{"jti" => jti}} = AshAuthentication.Jwt.token_for_user(user)
+
+    assert {:ok, %{"sub" => ^subject, "jti" => ^jti}, User} =
+             AshAuthentication.Jwt.verify(token, User)
+
+    assert {:ok, %{id: ^user_id}} = AshAuthentication.subject_to_user(subject, User)
     {:ok, _, %{"jti" => other_jti}} = AshAuthentication.Jwt.token_for_user(other)
     refute Actions.jti_revoked?(Token, jti)
 
@@ -75,10 +80,13 @@ defmodule Kura.AccountsTest do
     assert {:error, _} = transition(user, :disable)
     assert {:error, _} = AshAuthentication.subject_to_user(subject, User)
     assert Actions.jti_revoked?(Token, jti)
+    assert :error = AshAuthentication.Jwt.verify(token, User)
     refute Actions.jti_revoked?(Token, other_jti)
     assert {:ok, %{status: :active, disabled_at: nil}} = transition(disabled, :reactivate)
     assert {:error, _} = transition(disabled, :reactivate)
+    assert {:ok, %{id: ^user_id}} = AshAuthentication.subject_to_user(subject, User)
     assert Actions.jti_revoked?(Token, jti)
+    assert :error = AshAuthentication.Jwt.verify(token, User)
   end
 
   test "framework expiry cleanup preserves live tokens" do

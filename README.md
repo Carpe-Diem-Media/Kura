@@ -4,7 +4,7 @@ Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, As
 
 ## Prerequisites
 
-The foundation was built with Elixir and Mix 1.19.3, Erlang/OTP 28.1.1, Hex 2.6.0, Rebar3 3.28.0 and PostgreSQL 18.6. Use PostgreSQL 18 for the UUID checks. The original generators were phx_new 1.8.18 and igniter_new 0.5.35. Existing checkouts only need the build tools, a C compiler for native dependencies and DevCore. [mix.lock](backend/mix.lock) pins the dependency set.
+Kura requires Elixir 1.18 or later in the 1.x series. The foundation was built with Elixir and Mix 1.19.3, Erlang/OTP 28.1.1, Hex 2.6.0, Rebar3 3.28.0 and PostgreSQL 18.6. Use PostgreSQL 18 for the UUID checks. The original generators were phx_new 1.8.18 and igniter_new 0.5.35. Existing checkouts only need the build tools, a C compiler for native dependencies and DevCore. [mix.lock](backend/mix.lock) pins the dependency set.
 
 ## Project documents
 
@@ -69,3 +69,7 @@ DevCore provisions both databases. CI uses `mix ash_postgres.create` on its isol
 The [script](docs/kura-bootstrap-v0.3.0.sh) generates each phase once. Do not rerun foundation in this checkout. Install generator archives separately before a fresh bootstrap. Igniter handles dependency installation and accepts the reviewed installer prompts with `--yes`. Req has no dedicated installer task.
 
 KURA-02A can proceed alongside KURA-01. Complete both before the library phase. Reserve integration for KURA-03 after library and R2 verification.
+
+## Authentication dependency review
+
+MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is resolved by AshAuthentication 5.0.0-rc.22 and Assent 0.4.0. The Apple callback fix shipped in Assent 0.3.2. No exception is needed. Authentication strategies remain disabled. Run `mix hex.audit` again before activating authentication in KURA-03.
