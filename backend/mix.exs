@@ -56,5 +56,34 @@ defmodule Kura.MixProject do
     ]
   end
 
-  defp aliases, do: [setup: ["deps.get", "ash.migrate"]]
+  defp aliases do
+    [
+      setup: ["deps.get", "ash.migrate"],
+      "check.static": [
+        &require_test!/1,
+        "deps.get --check-locked",
+        "deps.unlock --check-unused",
+        &compile_candidate!/1,
+        "format --check-formatted",
+        "ash.codegen --check"
+      ],
+      check: ["check.static", "ash.migrate", "test --no-compile"],
+      "check.deep": [
+        &require_test!/1,
+        "cmd bash ../tools/ci/database.sh empty",
+        "check.static",
+        "cmd bash ../tools/ci/database.sh lifecycle",
+        "test --no-compile"
+      ]
+    ]
+  end
+
+  defp compile_candidate!([]) do
+    {us, _} = :timer.tc(fn -> Mix.Task.run("compile", ["--warnings-as-errors"]) end)
+    Mix.shell().info("Candidate compilation took #{div(us, 1000)} ms")
+  end
+
+  defp require_test!([]) do
+    if Mix.env() != :test, do: Mix.raise("Use the Kura TEST profile")
+  end
 end

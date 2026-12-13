@@ -58,11 +58,11 @@ Open `http://127.0.0.1:4015/health/live` or `/health/ready`. Override the port w
 ## Verify and change the schema
 
 ```bash
-devcore-project run test -- bash -c 'cd backend && mix format --check-formatted && mix compile --warnings-as-errors'
-devcore-project run test -- bash -c 'cd backend && mix ash.codegen --check && mix ash.migrate && mix test'
+devcore-project run test -- bash -c 'cd backend && mix check.static'
+devcore-project run test -- bash -c 'cd backend && mix check'
 ```
 
-DevCore provisions both databases. CI uses `mix ash_postgres.create` on its isolated PostgreSQL service. For schema changes, run `mix ash.codegen change_name --dry-run` then `mix ash.codegen change_name` in the same DEV wrapper. Review migrations and snapshots together before applying them. Never reset a shared database.
+DevCore provisions both databases. [Kura CI](docs/development/ci.md) runs the full migration lifecycle on a disposable hosted database and audits the locked packages separately. For schema changes, run `mix ash.codegen change_name --dry-run` then `mix ash.codegen change_name` in the same DEV wrapper. Review migrations and snapshots together before applying them. Never reset a shared database.
 
 ## Bootstrap history
 
@@ -72,4 +72,4 @@ KURA-02A can proceed alongside KURA-01. Complete both before the library phase. 
 
 ## Authentication dependency review
 
-MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is resolved by AshAuthentication 5.0.0-rc.22 and Assent 0.4.0. The Apple callback fix shipped in Assent 0.3.2. No exception is needed. Authentication strategies remain disabled. Run `mix hex.audit` again before activating authentication in KURA-03.
+MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is resolved by AshAuthentication 5.0.0-rc.22 and Assent 0.4.0. The Apple callback fix shipped in Assent 0.3.2. No exception is needed. Authentication strategies remain disabled. Run `python3 tools/ci/hex_security_audit.py` from the root again before activating authentication in KURA-03.
