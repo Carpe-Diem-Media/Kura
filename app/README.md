@@ -1,4 +1,25 @@
-# Kura reader lab
+# Kura fixture library and reader lab
+
+Use Flutter 3.50.3 with Dart 3.14.3 from this directory. Both entries keep the lab identifiers and install over each other. Use synthetic data and debug builds only.
+
+## Fixture library
+
+```bash
+flutter pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze --no-pub
+flutter test --no-pub
+flutter build apk --debug
+flutter run
+```
+
+The default entry shows sign-in. The reserved HTTPS origins fail closed. For an authorized fixture, pass `--dart-define=KURA_API=...`, `--dart-define=KURA_WP_ORIGIN=...` (HTTPS origins without trailing slashes) and `--dart-define=KURA_OFFLINE_PUBLIC_KEY=...` (base64 Ed25519 public key). Keep the signing seed on the [development server](../README.md#owned-library-and-private-downloads). The public vectors in `test/offline.json` use the RFC 8032 test 1 public key. Never use that test pair for runtime signing.
+
+The OS browser returns to exactly `https://reader.invalid/login` with code and state in the fragment. The reserved fixture domain cannot establish real platform trust. Test callbacks are synthetic. Real sign-in requires an approved claimed domain and matching server, app and platform association files. Never paste a real callback into a command or log.
+
+The app saves credentials and a random installation ID in OS secure storage. The private SQLite library is separate from lab positions. The first frame after local verification precedes refresh. Sign out to switch accounts. Sign-in expires after 14 days, while a signed library lasts 30 days. A disconnected logout cannot revoke a remote session immediately. Check the device clock and reconnect if access locks. This slice lists books only.
+
+## Standalone reader lab
 
 This standalone Flutter experiment opens local EPUB, PDF and MP3 fixtures. It has no accounts, API, signing secrets or paid content. Profiles 1 and 2 simulate separate local libraries. Use debug builds only. Do not distribute the lab or load customer data.
 
@@ -10,7 +31,7 @@ From `app/`, use Flutter 3.50.3 with Dart 3.14.3, Android SDK 37 and a configure
 flutter pub get --enforce-lockfile
 flutter analyze
 flutter test
-flutter build apk --debug
+flutter build apk --debug -t lib/lab.dart
 adb -s "$SERIAL" install -r build/app/outputs/flutter-apk/app-debug.apk
 fixtures=$(mktemp -d)
 uv run --no-project --with reportlab --with pillow python tool/fixtures.py "$fixtures"
@@ -24,7 +45,7 @@ The loader streams each fixture and its SHA-256 sidecar to the debug app's priva
 
 ## Run on iOS
 
-Use Xcode on macOS with Swift Package Manager and an iOS 15+ target. Select a development team locally and run the Runner scheme. Install the generated fixtures and sidecars in the debug container at `Library/Caches/lab/1/` with the app stopped. For a simulator use `xcrun simctl get_app_container booted za.co.kura.readerLab data` to locate the container. Enable airplane mode before reopening. Physical device evidence is required separately.
+Use Xcode on macOS with Swift Package Manager and an iOS 15+ target. Select a development team locally and run `flutter run -t lib/lab.dart`. Install the generated fixtures and sidecars in the debug container at `Library/Caches/lab/1/` with the app stopped. For a simulator use `xcrun simctl get_app_container booted za.co.kura.readerLab data` to locate the container. Enable airplane mode before reopening. Physical device evidence is required separately.
 
 ## What to verify
 

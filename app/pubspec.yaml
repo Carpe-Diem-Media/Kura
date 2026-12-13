@@ -1,5 +1,5 @@
 name: reader_lab
-description: "Standalone Kura offline reader experiments."
+description: "Kura fixture library and standalone offline reader lab."
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -17,11 +17,18 @@ dependencies:
   crypto: ^3.0.6
   flutter:
     sdk: flutter
+  cryptography: ^2.9.0
+  flutter_secure_storage: ^11.2.0
+  app_links: ^7.2.2
+  url_launcher: ^6.3.3
+  collection: ^1.19.1
+  http: ^1.7.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.8
 
 flutter:
   uses-material-design: true

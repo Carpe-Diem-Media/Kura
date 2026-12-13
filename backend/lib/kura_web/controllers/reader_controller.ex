@@ -2,12 +2,23 @@ defmodule KuraWeb.ReaderController do
   use KuraWeb, :controller
   alias Kura.Library.Reader
 
-  def library(conn, _), do: respond(conn, Reader.snapshot(conn.assigns.current_user))
+  def library(conn, _),
+    do:
+      respond(
+        conn,
+        Kura.Library.Offline.library(
+          conn.assigns.current_user,
+          get_req_header(conn, "x-kura-installation")
+        )
+      )
 
   def download(conn, _),
     do: respond(conn, Reader.download(conn.assigns.current_user, conn.path_params["id"]))
 
   defp respond(conn, {:ok, data}), do: json(conn, data)
+
+  defp respond(conn, {:error, :invalid_installation}),
+    do: conn |> put_status(400) |> json(%{error: "invalid_installation"})
 
   defp respond(conn, {:error, :denied}),
     do: conn |> put_status(403) |> json(%{error: "forbidden"})

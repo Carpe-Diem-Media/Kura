@@ -56,7 +56,16 @@ defmodule Kura.WordpressProof do
 
     assert {:ok, %{wp_user_id: 1}} = Kura.Accounts.Session.authenticate(token)
     conn = put_req_header(build_conn(), "authorization", "Bearer " <> token)
-    assert %{"publications" => []} = json_response(get(conn, "/v1/library"), 200)
+
+    assert %{"publications" => []} =
+             json_response(
+               get(
+                 put_req_header(conn, "x-kura-installation", String.duplicate("a", 43)),
+                 "/v1/library"
+               ),
+               200
+             )
+
     assert_receive {^port, {:data, {:eol, "WordPress proof passed." <> result}}}, 15_000
     IO.puts(result)
 

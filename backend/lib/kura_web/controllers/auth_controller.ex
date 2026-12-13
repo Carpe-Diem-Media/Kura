@@ -13,8 +13,8 @@ defmodule KuraWeb.AuthController do
 
   def exchange(conn, _) do
     with {:ok, params, conn} <- body(conn),
-         {:ok, token} <- Wordpress.exchange(params) do
-      json(conn, %{access_token: token, token_type: "Bearer"})
+         {:ok, session} <- Wordpress.exchange(params) do
+      json(conn, session)
     else
       _ -> deny(conn)
     end

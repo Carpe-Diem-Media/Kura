@@ -33,6 +33,7 @@ if config_env() == :dev do
             "KURA_MAPPING_KEY",
             "KURA_WP_ORIGIN",
             "KURA_CALLBACK",
+            "KURA_OFFLINE_FIXTURE_SEED",
             "R2_ENDPOINT",
             "R2_BUCKET",
             "R2_ACCESS_KEY_ID",
@@ -54,6 +55,7 @@ if config_env() == :dev do
     secret_access_key: get.("R2_SECRET_ACCESS_KEY"),
     ttl: String.to_integer(System.get_env("R2_URL_TTL_SECONDS", "900"))
 
+  config :kura, :offline_fixture_seed, get.("KURA_OFFLINE_FIXTURE_SEED")
   config :kura, :mapping_key, get.("KURA_MAPPING_KEY")
 
   config :kura, :identity, %{
@@ -72,6 +74,7 @@ if config_env() == :dev do
 end
 
 if config_env() == :test do
+  config :kura, :offline_fixture_seed, Base.encode64(:crypto.strong_rand_bytes(32))
   config :kura, :mapping_key, Base.url_encode64(:crypto.strong_rand_bytes(32))
 
   config :kura, :identity, %{

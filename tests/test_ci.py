@@ -120,15 +120,15 @@ class WorkflowTests(unittest.TestCase):
     def test_gate(self):
         jobs = workflow("kura-integrity.yml")["jobs"]
         gate = jobs["integrity"]
-        self.assertEqual(gate["needs"], ["backend", "security"])
+        self.assertEqual(gate["needs"], ["backend", "security", "flutter"])
         self.assertEqual(gate["if"], "always()")
         self.assertEqual(gate["name"], "Kura Integrity")
         sha = "a" * 40
         env = dict(GITHUB_STEP_SUMMARY=os.devnull, GITHUB_SHA=sha, BACKEND_SHA=sha,
-                   SECURITY_SHA=sha, BACKEND="success", SECURITY="success")
+                   FLUTTER_SHA=sha, FLUTTER="success", SECURITY_SHA=sha, BACKEND="success", SECURITY="success")
         self.assertEqual(gate["steps"][-1]["if"], "cancelled()")
         self.assertEqual(gate["steps"][-1]["run"], "exit 1")
-        for field in ["BACKEND", "SECURITY"]:
+        for field in ["BACKEND", "SECURITY", "FLUTTER"]:
             for status in ["success", "failure", "cancelled", "skipped", ""]:
                 for proof in [sha, "", "b" * 40]:
                     result = subprocess.run(["bash", "-ec", gate["steps"][0]["run"]],

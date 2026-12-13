@@ -2,7 +2,7 @@
 
 Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. The local Kura Connect proof exchanges WordPress browser sign-in for a revocable reader bearer. Purchase synchronization and production activation remain deferred.
 
-The [standalone Flutter reader lab](app/README.md) runs without this API.
+The [Flutter app](app/README.md) has two entry points. Run `flutter run` from `app/` for the fixture library or `flutter run -t lib/lab.dart` for the standalone reader lab.
 
 ## Prerequisites
 
@@ -78,13 +78,15 @@ MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is 
 
 ## Owned library and private downloads
 
-`GET /v1/library` returns a complete snapshot grouped by publication. A successful empty array clears prior rights. Keep the last valid snapshot on failed reads. An unavailable scope has no downloadable file. `POST /v1/files/:id/download` checks the exact current version and returns `file_id`, version, MIME type, byte count, SHA-256, URL and expiry. Both endpoints require a stored reader bearer and an active account. Phoenix derives the customer from the token. Neither endpoint accepts identity from HTTP parameters or calls WordPress.
+`GET /v1/library` requires `X-Kura-Installation` (32 random bytes as unpadded base64url). It returns a complete snapshot grouped by publication and an Ed25519 signature over the account, installation, times and entire catalogue. Validate both before replacing the account’s SQLite row. A successful empty array clears prior rights. Keep the last valid snapshot on failed reads. An unavailable scope has no downloadable file. `POST /v1/files/:id/download` checks the exact current version and returns `file_id`, version, MIME type, byte count, SHA-256, URL and expiry. Both endpoints require a stored reader bearer and an active account. Phoenix derives the customer from the token. Neither endpoint accepts identity from HTTP parameters or calls WordPress.
 
 For an approved private development bucket, set `R2_ENDPOINT` to the HTTPS account endpoint without a trailing slash, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the private development file. Use bucket-scoped object read credentials and immutable keys. Never overwrite a verified object. The approved MVP lifetime for a signed GET is 15 minutes (900 seconds). Keep the default for normal downloads. For expiry checks, `R2_URL_TTL_SECONDS` accepts 1 through 900 seconds. Request a new URL through the authorized endpoint after expiry or reconnect. Anyone holding the URL can reuse it until expiry. Keep URLs out of logs. Tests use synthetic credentials and a local Req stub.
 
 A system actor calls `Kura.Library.verify_object/2` before operator release. The verifier streams the object to a private temporary directory, checks the expected length and format, and hashes the bytes. Provider errors, parser failures without evidence of invalid content and provisional budget limits leave the file pending and unavailable for release. Confirmed invalid content is rejected. The fixture limits are 128 MiB per object, 4,096 EPUB entries, 32 MiB per entry, 256 MiB expanded, 200-fold compression and 1 MiB per parsed XML document, including XHTML and SVG spine items. The owner must approve catalogue limits and supported formats before production. The current EPUB proof accepts XHTML and SVG reading documents and resolves relative manifest references within the archive. Validation checks structure and decodability, without certifying full publication conformance.
 
 For provider acceptance, use synthetic files in an explicitly authorized private test bucket. Check unsigned denial, verify the object, then compare a signed GET and two resumed 206 byte ranges with the original bytes and digest. Check denial after expiry. Record only sanitized results.
+
+For an approved synthetic development setup, keep `KURA_OFFLINE_FIXTURE_SEED` (base64 of a random 32-byte Ed25519 seed) in the private Kura development file. Supply only its corresponding base64 public key to Flutter. TEST generates a fresh seed per run. Missing or invalid signing configuration returns 503. Production has no signing configuration. See the [fixture contract](docs/KURA-TECH-SPEC-v0.3.0.md#42-offline-authorization).
 
 ### Approved offline policy
 

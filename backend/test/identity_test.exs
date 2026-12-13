@@ -46,17 +46,25 @@ defmodule Kura.IdentityTest do
       Req.Test.json(conn, %{site: "fixture", user_id: 7841})
     end)
 
-    %{"access_token" => token} =
+    %{"access_token" => token, "account_id" => account, "expires_at" => expires} =
       api(
         "exchange",
         Map.merge(params, %{wp_user_id: 1, email: "fake@example.invalid", status: "disabled"})
       )
       |> json_response(200)
 
-    assert {:ok, %{wp_user_id: 7841, email: nil}} = Session.authenticate(token)
+    assert {:ok, %{id: ^account, wp_user_id: 7841, email: nil}} = Session.authenticate(token)
     assert {:ok, %{"exp" => exp, "iat" => iat}, User} = Jwt.verify(token, User)
+    assert expires == exp
     assert exp - iat == 14 * 86400
-    assert %{"publications" => []} = get(bearer(token), "/v1/library") |> json_response(200)
+
+    assert %{"publications" => []} =
+             get(
+               put_req_header(bearer(token), "x-kura-installation", String.duplicate("a", 43)),
+               "/v1/library"
+             )
+             |> json_response(200)
+
     assert response(post(bearer(token), "/v1/auth/logout"), 204) == ""
     assert json_response(get(bearer(token), "/v1/library"), 401)
   end

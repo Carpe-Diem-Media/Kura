@@ -1,0 +1,46 @@
+{
+  "public": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+  "responses": [
+    {
+      "complete": true,
+      "offline_authorization": {
+        "signature": "Jixzto/M9p7sJvCnECDIE0HUe+6QP0paLbXeHI9bQ8FPX4LvzGWWX+qtkIxAzlWjjPyu50gXH5dmelsm8otdCQ==",
+        "payload": "eyJleHAiOjE4MDI1OTIwMDAsInN1YiI6IjAwMDAwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImluc3RhbGxhdGlvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJjYXRhbG9ndWUiOnsiY29tcGxldGUiOnRydWUsInB1YmxpY2F0aW9ucyI6W3siaWQiOiIwMDAwMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJzdGF0dXMiOiJwdWJsaXNoZWQiLCJkZXNjcmlwdGlvbiI6bnVsbCwidGl0bGUiOiJWZWxkIiwiYXV0aG9yIjpudWxsLCJsYW5ndWFnZSI6ImFmIiwiY292ZXJfdXJsIjpudWxsLCJzY29wZXMiOlt7ImlkIjoiMDAwMDAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAzIiwiZmlsZSI6eyJpZCI6IjAwMDAwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwNCIsInZlcnNpb24iOjMsInNoYTI1NiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJtaW1lX3R5cGUiOiJhcHBsaWNhdGlvbi9wZGYiLCJzaXplX2J5dGVzIjoxMjN9LCJmb3JtYXQiOiJwZGYiLCJrZXkiOiJmdWxsIiwiYXZhaWxhYmlsaXR5IjoiYXZhaWxhYmxlIn1dfV19LCJpYXQiOjE4MDAwMDAwMDB9"
+      },
+      "publications": [
+        {
+          "id": "00000000-0000-7000-8000-000000000002",
+          "status": "published",
+          "description": null,
+          "title": "Veld",
+          "author": null,
+          "language": "af",
+          "cover_url": null,
+          "scopes": [
+            {
+              "id": "00000000-0000-7000-8000-000000000003",
+              "file": {
+                "id": "00000000-0000-7000-8000-000000000004",
+                "version": 3,
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "mime_type": "application/pdf",
+                "size_bytes": 123
+              },
+              "format": "pdf",
+              "key": "full",
+              "availability": "available"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "complete": true,
+      "offline_authorization": {
+        "signature": "B2uaM1u+7VIkD2fRUwVz0VydWMYI1qtepLcq3jijzhduyQJJp4AEEzKs8TV/SV79adXX8l4c319vL8KamyKTAA==",
+        "payload": "eyJleHAiOjE4MDI1OTIwMDAsInN1YiI6IjAwMDAwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImluc3RhbGxhdGlvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJjYXRhbG9ndWUiOnsiY29tcGxldGUiOnRydWUsInB1YmxpY2F0aW9ucyI6W119LCJpYXQiOjE4MDAwMDAwMDB9"
+      },
+      "publications": []
+    }
+  ]
+}
