@@ -14,3 +14,11 @@ Use `~/.config/kura/.env` to save and retrieve Kura development variables and lo
 - Never store live passwords, production credentials, or user login details in this file. Leave PostgreSQL credentials under DevCore management.
 - Preserve existing values unless rotation is explicitly authorized. Leave unknown provider settings empty.
 - Never print secret values in chat, logs, or command output. Verify settings by name and presence only.
+
+## Local PostgreSQL
+
+Always use DevCore for local PostgreSQL work. Never start a separate PostgreSQL stack or copy credentials between worktrees.
+
+- In a fresh worktree, run `devcore-project render` from the repository root to generate its ignored environment files. Run `devcore-project doctor` before database work.
+- Use `devcore-project run dev -- <command>` for development and `devcore-project run test -- <command>` for tests, including test migrations. Never run tests against DEV.
+- Worktrees share the same DEV and TEST databases. Coordinate migrations and concurrent tests with other agents. Get explicit approval for the target and operation before dropping, resetting, or truncating data.

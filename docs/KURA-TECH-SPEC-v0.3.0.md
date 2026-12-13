@@ -1,0 +1,376 @@
+# Kura — Technical Specification
+
+| Field | Value |
+|---|---|
+| Document | KURA-TECH-001 |
+| Version | 0.3.0 |
+| Date | 2026-12-13 |
+| Repository | [Carpe-Diem-Media/Kura](https://github.com/Carpe-Diem-Media/Kura) |
+| Supersedes | KURA-TECH-001 v0.2.0 |
+| Status | Draft for implementation approval; based on accepted KURA-00 direction |
+| Companion | [KURA-PROD-001 — Product Specification](KURA-PRODUCT-SPEC-v0.3.0.md) |
+| Backend implementation companion | [KURA-BOOT-001 — Bootstrap Specification](KURA-BACKEND-BOOTSTRAP-v0.3.0.md) |
+
+## 1. Architecture and constraints
+
+Build a small modular monolith. WordPress/WooCommerce owns commercial facts and customer identity; the reader service owns the projection of effective digital access; R2 stores private immutable files; Flutter maintains the local library and reads downloaded content. No service calls WordPress to render an already synchronized library or open an authorized local file.
+
+```mermaid
+flowchart LR
+    WP[WordPress + WooCommerce\nIdentity, orders, administration]
+    API[Phoenix + Ash\nReader API]
+    DB[(PostgreSQL)]
+    R2[(Private Cloudflare R2)]
+    APP[Flutter Android / iOS]
+    LOCAL[(SQLite + protected local files)]
+    WP <-->|Signed integration + identity| API
+    API --- DB
+    API -->|Scoped S3 operations| R2
+    APP <-->|Authenticated REST| API
+    R2 -->|Presigned GET| APP
+    APP --- LOCAL
+```
+
+One app, one backend deployment, one PostgreSQL database, one WordPress plugin. One PostgreSQL-backed Oban instance; no Redis requirement, Kubernetes, separate broker, microservices, event sourcing, GraphQL, custom CDN, custom DRM, separate admin frontend or speculative extension points. Keep concerns separated by a few ordinary modules, not layers of abstract interfaces.
+
+### 1.1 Technology choices
+
+| Layer | Baseline / candidate |
+|---|---|
+| Backend | Current stable compatible Elixir/Phoenix, Ash 3.x, AshPostgres, AshAuthentication, AshStateMachine, AshPhoenix and AshOban (Oban OSS). Use native framework tools as specified in KURA-BOOT-001. |
+| Database | Supported PostgreSQL release; transactions, uniqueness constraints and ordinary indexes. |
+| HTTP | Phoenix JSON endpoints; explicit bounded requests and structured errors. |
+| WordPress | Small custom plugin, WooCommerce CRUD/HPOS-compatible APIs, Action Scheduler. |
+| Storage | R2 Standard private bucket, S3-compatible API and server-generated SigV4 presigned URLs. |
+| App | Current stable Flutter/Dart, SQLite (`sqflite` or one equivalent), OS secure credential storage, one HTTP client. |
+| EPUB/PDF | `flutter_readium` first candidate; `flureadium` fallback; `pdfrx` only if PDF support fails acceptance. |
+| MP3 | `just_audio` with `just_audio_background` and one player; add complexity only for a demonstrated limitation. |
+| Protection | OS app-private storage and file protection baseline; evaluate vetted additional encryption against licensing and reader compatibility. |
+
+Pin exact tested dependencies in lockfiles. Do not blindly install a package merely because it advertises a format. Resolve the current stable mutually compatible Elixir, OTP, Phoenix, Ash, AshPostgres and Igniter versions at bootstrap, record the tested toolchain, and commit `mix.lock`. Do not hard-code a stale documentation version as the dependency baseline. The package/build compatibility and minimum OS versions remain KURA-01 gates.
+
+## 2. Domain and persistence
+
+Use UUIDv7 for new internal entity primary keys (native PostgreSQL `uuid`), UTC microsecond timestamps, foreign keys, transactional writes and ordinary typed fields. Use explicit PostgreSQL bigint storage for WordPress identifiers, file sizes and order revisions; verify generated SQL column types and positive/nonnegative bounds as applicable. Restrict destructive foreign-key cascades on ownership and integration history. Keep WordPress IDs namespaced by an immutable source-site identifier. No need for public order references, a tenancy framework or a custom identifier protocol. A source-site namespace prevents collisions even if the current deployment uses only one store.
+
+### 2.1 Implementation baseline: three domains, ten resources
+
+The detailed field inventory, identities, checks, lifecycle/action catalogue and scaffold commands are in [KURA-BOOT-001 v0.3.0](KURA-BACKEND-BOOTSTRAP-v0.3.0.md). This replaces the previous eight-resource candidate. No additional scopes or tables without a demonstrated need.
+
+| Domain | Resource / table | Responsibility |
+|---|---|---|
+| `Kura.Accounts` | `User` / `users` | Verified source-site + WordPress user identity, active/disabled status. |
+| `Kura.Accounts` | `Token` / `tokens` | AshAuthentication-managed token metadata/revocation; no duplicate Session for the fixed-expiry candidate. |
+| `Kura.Library` | `Publication` / `publications` | Editorial metadata, draft/published/archived. |
+| `Kura.Library` | `PublicationScope` / `publication_scopes` | Stable immutable rights key and format, unique publication + key. |
+| `Kura.Library` | `PublicationFile` / `publication_files` | Immutable versioned R2 object, verification, current availability; FK to scope. |
+| `Kura.Library` | `Entitlement` / `entitlements` | User + scope + immutable source grant; operator block and revocation. |
+| `Kura.Library` | `EntitlementChange` / `entitlement_changes` | Narrow append-only grant/revoke/restore/owner correction audit. |
+| `Kura.Integrations` | `ProductMapping` / `product_mappings` | Exact WooCommerce product/variation to scope; bundles as rows. |
+| `Kura.Integrations` | `OrderSync` / `order_syncs` | Unique source order, serialized canonical read and last applied snapshot. |
+| `Kura.Integrations` | `IntegrationEvent` / `integration_events` | Durable receipt, hash, status, retries, replay reference. |
+
+Oban owns its generated job tables; AshAuthentication owns Token's generated metadata/identifiers. Custom resources use UUIDv7. `PublicationScope` makes stable rights a real foreign-key target: files, entitlements and mappings reference `scope_id`; publication ID and format are derived. Enforce unique object key, `(scope_id, version)` and at most one available file per scope (partial unique index); atomic retirement/replacement. The library is a query of effective grants, not a separate table. Import paid historical grants with original source identity, never migration-specific source kind. Optional refresh session-family and hashed credential ledger only after authentication approval; no duplicate token systems.
+
+### 2.2 Ownership invariants
+
+1. Effective access to a scope exists only if the user is active and at least one corresponding grant is active.
+2. A grant's source is immutable. Its owner is immutable in ordinary synchronization. An exceptional verified ownership correction may update the existing grant in a dedicated audited transaction (record prior/new owner and reason, invalidate former access, preserve the same source uniqueness); never silently move ownership.
+3. A paid order grant is uniquely identified by `(source_site, source_kind, source_ref, scope_id)`; canonical source references encode order and item IDs. The scope FK identifies publication and format. User ID is excluded from source uniqueness. Manual/free grant source IDs are independently unique. Use a DB unique constraint, not just application checks.
+4. Duplicate grants from separate legitimate purchases are allowed; the library groups by publication and merges effective scopes.
+5. Revoking a purchase cannot revoke another independent valid grant. Refunds and cancellations affect the relevant source only.
+6. A format not covered by the grant is never included as downloadable. A guessed file UUID is not authorization.
+7. Archive is not revocation. Retiring a file requires an accessible replacement for entitled customers or explicit reviewed withdrawal; never silently destroy their last accessible copy.
+8. Capture the sold scope mapping for each order line at purchase/qualification time. Changes to catalogue mappings must not retroactively change existing purchases; historical mapping requires reviewed migration evidence.
+
+Indexes: `(user_id, status, scope_id)` on entitlements, scope/version on files, source order reference for reconciliation, framework token lookup and event uniqueness. See KURA-BOOT-001 for full DB constraints. No general search service; search the cached small library locally.
+
+### 2.3 Repository and backend layout
+
+```text
+Kura/
+├── README.md
+├── AGENTS.md
+├── docs/
+├── app/                       # Flutter; KURA-01 laboratory first
+├── backend/                   # One Mix/OTP application (:kura)
+│   ├── config/
+│   ├── lib/
+│   │   ├── kura/
+│   │   │   ├── application.ex
+│   │   │   ├── repo.ex        # Kura.Repo / AshPostgres.Repo
+│   │   │   ├── accounts.ex
+│   │   │   ├── accounts/
+│   │   │   ├── library.ex
+│   │   │   ├── library/
+│   │   │   ├── integrations.ex
+│   │   │   ├── integrations/
+│   │   │   └── storage/r2.ex
+│   │   └── kura_web/         # KuraWeb; plugs, JSON controllers, router
+│   ├── priv/repo/migrations/
+│   ├── priv/resource_snapshots/  # use actual generated/configured path
+│   ├── test/
+│   ├── mix.exs
+│   └── mix.lock
+└── wordpress-plugin/          # KURA-03
+```
+
+Use `Kura` / `KuraWeb` module names, `:kura` OTP app, and a single `Kura.Repo`. Suggested plugin slug: `kura-reader`. Keep existing WordPress identifiers and existing mobile app signing/package identifiers separate from the brand; confirm store continuity before selecting new identifiers. Do not assume that a Kura public API hostname has been registered. Populate directories only in their assigned phases.
+
+### 2.4 Igniter bootstrap and migration workflow (KURA-02)
+
+Use the companion [KURA-BOOT-001](KURA-BACKEND-BOOTSTRAP-v0.3.0.md) and `kura-bootstrap-v0.3.0.sh` for exact phased installer/resource commands, dependency versions, action/policy design, migration review and CI. The script is a scaffold only; no runtime acceptance. Install AshAuthentication without password/magic-link strategies, AshStateMachine, AshPhoenix and AshOban with OSS Oban. The generator produces a single API-only Phoenix app with one AshPostgres Repo. Do not run Phoenix context generators in parallel. Ash named actions, validations, changes, state-machine transitions, policies, calculations and explicit transactions hold business rules; Phoenix controllers/plugs handle HTTP and trusted actor establishment. Ordinary Elixir adapters handle WordPress/R2 I/O. No generic public CRUD or broad authorization bypass.
+
+- KURA-02A: foundation, dependencies, Accounts User/Token installer output, domains, repo, supervision, health, CI; no unreviewed migrations.
+- KURA-02B: finish Accounts and Library resources, state machines, actions, constraints and tests.
+- KURA-02C: real fixture access and R2 proof, no production auth bypass.
+- KURA-03: integration resources, actual WordPress identity and purchase flow, durable Oban processing, retries, reconciliation, admin and staging proof.
+
+Use `mix ash.codegen <name> --dry-run`, review, generate, commit migrations/snapshots, then `mix ash.create` and `mix ash.migrate` on explicitly local DB. Oban installer owns framework migrations; no duplicate schema. Run `mix ash.codegen --check` in CI, fresh PostgreSQL migration, reversible rollback/reapply on disposable DB, format/compile/tests, database enforcement and authorization. `--dev` only on disposable DB. The complete migration procedure and SQL acceptance requirements are in KURA-BOOT-001.
+
+## 3. State transitions and guards
+
+AshStateMachine declares transitions on User, Publication, PublicationFile, Entitlement, ProductMapping and IntegrationEvent; it does not replace atomic guards or policies. KURA-BOOT-001 contains the full server action/transition/guard/side-effect catalogue, including atomic file replacement, entitlement audit and stale update handling. Token lifecycle is framework-issued/valid → expired or revoked (terminal); never resurrect a token. Scope and audit records are immutable, OrderSync records synchronization rather than a workflow. File rejected/retired and event applied/rejected/exhausted are terminal; explicit account/grant restoration is audited. Event retry is owned by Oban after durable receipt. Use the following local download lifecycle independently of the backend state machines.
+
+| Entity | Transition | Guard | Side effect / terminal behaviour |
+|---|---|---|---|
+| Download | Not downloaded → Queued → Downloading | Signed-in local account, current online authorization, sufficient space | Create private partial file; show progress. |
+| Download | Downloading → Paused / Failed | User pause, network interruption, expired URL or error | Keep safe partial data if resumable; no read access. |
+| Download | Paused / Failed → Queued | Retry permitted and account/entitlement still valid | Renew URL; validate version/offset before resume. |
+| Download | Downloading → Verifying → Ready | Complete bytes, matching expected hash, protection applied, still authorized | Atomic finalization; register local file. |
+| Download | Verifying → Failed | Integrity/protection check fails | Delete invalid data; no Ready record. |
+| Download | Ready → Locked | Offline authorization expired or local session/account inaccessible | Deny opening; stop active reader if access expires; retain protected bytes for renewal if appropriate. |
+| Download | Locked → Ready | Valid renewed authorization, same account, matching verified file | Unlock without unnecessary re-download. |
+| Download | Any → Removed | User deletion, sign-out cleanup, confirmed effective revocation or missing/corrupt file cleanup | Cancel work, close readers, delete file and relevant temporary data. Terminal for this download; fresh download creates new attempt. |
+
+If an operation spans file storage and SQLite, use idempotent recovery on restart: a file is not considered Ready unless both the verified final file and its matching record exist. No orphaned partial file is openable. Audio/reader session states may use the chosen engine's existing lifecycle; the application must serialize open/close, release resources and stop on access loss or account switch.
+
+## 4. Authentication and authorization
+
+### 4.1 Proposed identity flow (confirm in KURA-03)
+
+Prefer the existing WordPress identity experience in an OS browser authentication session using a standard authorization-code pattern with PKCE (S256), state and an exact registered verified app/universal-link callback. Prefer a maintained compatible OAuth/OIDC integration if one already exists. Otherwise the WordPress plugin exposes only the minimal consent/login handoff and single-use exchange; do not build a full general-purpose identity provider.
+
+- The existing WordPress login verifies the account; no user password is passed to or persisted by the Flutter reader or its backend. Password recovery stays with the existing identity authority.
+- A short-lived, one-time authorization code bound to the redirect and PKCE challenge is exchanged through the backend; redeem atomically, reject reuse, wrong verifier, wrong state and mismatched callback. Use a vetted implementation; validate the actual end-to-end flow before selection.
+- The reader backend binds a server-verified immutable WordPress user ID to the local user; never accept a client-submitted ID/email as identity evidence.
+- AshAuthentication issues and validates revocable bearer tokens with stored-token presence required. Candidate minimal v1: fixed-expiry bearer per installation/sign-in, proposed maximum 30 days, browser reauthentication on expiry; no custom refresh initially. Long-lived token risk and sign-in experience require product/security approval at KURA-03. Current AshAuthentication stable does not implement rotating refresh natively. If short-lived access plus silent refresh is required, add a reviewed session-family/hashed refresh ledger (earlier 15 min/30 day/90 day candidate) with atomic rotation and replay detection; do not build two authentication systems. See KURA-BOOT-001. Use OS Keychain/Keystore-backed storage, not shared preferences.
+- Account disable and credential-reset/security events must reliably reach the reader service and revoke subject tokens; reconcile missed events. Check user active status and token revocation/presence on every private request. Do not require WordPress for every library request. A transient dependency outage is not a confirmed revocation.
+- Every private API action derives the actor from the authenticated session; authorization checks apply to every publication/file ID. Integration and admin endpoints require distinct scoped server credentials, not user tokens.
+
+Online session expiry and offline content authorization are separate concepts. A temporary network failure or inability to renew online authentication is not proof of a refund or logout.
+
+### 4.2 Offline authorization
+
+Proposed policy: server issues a per-account, per-installation signed library authorization snapshot with issuance time, expiry, effective scope IDs and file/version identifiers. A single signed snapshot is sufficient; no separate license server. Verify signature using a vetted library and embedded trusted public key; store snapshot privately with the local account. Retain prior valid snapshot on transient sync failures. The app verifies binding, scope, expiry and file integrity before opening offline. The installation identifier must be securely generated and persisted locally, not a hardware fingerprint. Prevent obvious clock rollback (persist last trusted server time; do not extend expiry when clock moves backward); robust offline time enforcement against compromised devices is not guaranteed.
+
+**Decision gate:** the exact expiry policy (30-day candidate), treatment of permanent purchases, clock anomaly UX, and necessity of additional content encryption require approval and laboratory evidence. This is a proposed minimal design, not certified DRM. If indefinite offline access is selected, document the resulting revocation limitation and adjust the snapshot expiry policy explicitly. Confirmed revocation must override any old local snapshot; stop ongoing playback/reading and invalidate affected scopes, without removing access supplied by another valid grant.
+
+## 5. WordPress integration
+
+### 5.1 Boundaries
+
+One custom plugin provides the identity handoff, purchase/refund change detection, authenticated canonical order/line snapshot API, product mapping and small admin screens. Use WooCommerce CRUD APIs, not direct post-table queries, so HPOS is supported. Checkout must never wait for a remote reader API call. The existing commerce flow stays authoritative and unchanged except for the necessary queued integration hooks.
+
+### 5.2 Payment and refund rules
+
+Capture verified payment-complete events, relevant status transitions, refunds, ownership corrections and eligible manual orders using the installed WooCommerce version's hooks. Use `$order->is_paid()` and recorded payment evidence where applicable; verify actual gateways and zero-cost/administrative orders on staging. Do not blindly treat any processing/completed label as proof for all payment methods. Pending, unpaid on-hold/EFT, failed and cancelled purchases do not grant access. Payment policy and manual exceptions must be approved. Paid digital products need not wait for unrelated physical fulfillment.
+
+Use refund line items and explicit scope rules. Full order refund revokes all related grants; full line refund revokes that line's grants. Ambiguous partial refunds go to operator review and follow the approved policy, rather than infer loss of an entire publication from a currency amount. Preserve other valid grants. No email-only guest claims; require the existing approved verified claim flow or audited operator action.
+
+### 5.3 Reliable event processing — durable receipt + canonical read
+
+WordPress Action Scheduler owns outbound delivery/retries and missed-hook scans. Kura's PostgreSQL-backed Oban/AshOban owns accepted event processing/retry/reconciliation. This explicitly supersedes v0.2's synchronous apply-before-acknowledgement protocol; no callback to WordPress during its outbound request is necessary.
+
+1. Capture immutable sold scope IDs on the order line, queue a durable signed HTTPS notification with stable event ID and payload hash, timestamp/HMAC-SHA256 over the exact agreed raw message. Bound request, validate signature in constant time, reject stale/malformed messages; retries keep ID/hash and re-sign with fresh time.
+2. Persist unique receipt and enqueue job atomically (or prove durable repair before acknowledgement). Return 202 for accepted pending receipt; duplicate same hash returns current receipt; conflicting ID/hash returns 409 without mutating the original. A receipt is not evidence of access. WordPress delivery retry ends at durable acceptance; staff can inspect processing state.
+3. One worker path applies the event through Ash actions. Serialize the same order **before** fetching the current authoritative snapshot using `OrderSync` row/lock, with bounded lock/HTTP/transaction time and low queue concurrency. No global lock; no competing snapshots serialized only on write. Validate payment, refunds, sold mapping and owner; unavailable/partial snapshot is not an empty order. Apply source-specific grants, audit, order metadata and applied status atomically; no stale restore, owner reassignment or override clearing by ordinary sync.
+4. Oban retries bounded transient failures; persist failure separately from rolled-back grant transaction. Exhaustion/permanent rejection is visible and terminal; approved replay creates new linked event. Use bounded pending-receipt repair without resetting retry budget or scheduling terminal records; verify job insertion/retry/cancellation/discard behavior. Reconciliation invokes the same apply path with new event IDs. Source-side monotonic revision is an alternative only if verified necessary; timestamps alone are insufficient.
+
+See KURA-BOOT-001 for job configuration, actor policies, lifecycle and failure tests. The normal purchase visibility target remains unchanged; measure queue and apply lag rather than treating HTTP 202 as success.
+
+### 5.4 Administration
+
+Use a native WordPress admin menu with a narrowly scoped capability and CSRF nonce checks. The plugin is a UI to the reader API for publication records, mappings, grants and integration status; avoid maintaining two editable authoritative publication catalogues. Admin actions include create/edit publication, upload/verify file, publish/archive, map exact WooCommerce product/variation scopes, inspect failed sync, retry/reconcile and grant/revoke with reason. No arbitrary R2 object path or URL from a customer is trusted. Log operator, action, affected IDs, reason and timestamp. No unreviewed changes to orders or payments.
+
+## 6. API contract — minimum surface
+
+The following routes are proposed names for KURA-02/03, not a requirement for an API-generation framework. Use JSON, HTTPS, explicit error codes and a request correlation ID. Private responses use `Cache-Control: no-store`; do not let public Cloudflare caching serve one user's library to another. Never expose WooCommerce credentials or permanent object URLs.
+
+| Method and path | Actor | Responsibility |
+|---|---|---|
+| `POST /v1/auth/exchange` | Native app | Redeem verified code and PKCE verifier; issue session. |
+| `POST /v1/auth/refresh` (conditional) | Native app | Only if the KURA-03 silent rotating refresh design is approved; otherwise not exposed. |
+| `POST /v1/auth/logout` | User session | Revoke session; local logout proceeds even if offline. |
+| `GET /v1/library` | User session | Complete effective library + signed offline authorization; no order history or R2 URLs. |
+| `POST /v1/files/{file_id}/download` | User session | Check active entitlement and file availability; return short-lived GET URL and integrity metadata. |
+| `POST /v1/integrations/woocommerce/events` | WordPress service | Signed order-change notification; durable receipt and queued canonical application. HTTP 202 is receipt only. |
+| `GET /health/live`, `GET /health/ready` | Monitoring | Minimal process/readiness indicators, no secrets or customer data. |
+
+Add only the minimal admin endpoints required by the WordPress admin UI (publication/file/mapping/grant commands, event diagnostics, replay). WordPress exposes a signed internal order snapshot endpoint and identity handoff routes; exact names and payloads are finalized in KURA-03. Avoid a generic arbitrary remote query endpoint.
+
+Example library payload (illustrative IDs, not a live API response):
+
+```json
+{
+  "revision": "opaque-snapshot-id",
+  "generated_at": "2026-12-13T08:00:00Z",
+  "publications": [
+    {
+      "id": "publication-uuid",
+      "title": "Example publication",
+      "author": "Example author",
+      "cover_url": "https://example.invalid/cover.jpg",
+      "files": [
+        {"id": "file-uuid", "scope": "epub-edition-1", "format": "epub", "version": 1, "bytes": 2400000}
+      ]
+    }
+  ],
+  "offline_authorization": "signed-opaque-token"
+}
+```
+
+For initial catalogue sizes prefer a single complete library snapshot. A successful empty complete snapshot is authoritative; an incomplete response, timeout, malformed signature or failed page is not. If measured size later requires pagination, implement a consistent snapshot token and apply only when the full result is received. Do not build delta synchronization prematurely.
+
+Download response: `file_id`, version, `url`, `expires_at`, byte length and SHA-256. A URL is a bearer capability for that object and method, not one-time or device-bound. Suggested lifetime 15 minutes; reauthorize for expiry or reconnect. Do not return storage credentials. Status codes: 401 invalid session, 403 forbidden (or consistent non-enumerating 404), 409 conflict when applicable, 429 throttled, 503 transient dependency failure. Do not reveal another account's ownership in error messages.
+
+## 7. Cloudflare R2
+
+- Use private Standard storage, separate production/non-production buckets or equivalent strict isolation. Disable public `r2.dev` and public custom-domain access for originals. Public covers may use a separately approved public origin; no private file URL as cover.
+- Store immutable keys such as `publications/{publication_uuid}/{scope}/{version}/{file_uuid}.epub`; never overwrite a published version in place. Keep metadata in PostgreSQL and content in R2, not in WooCommerce order records or mobile bundles.
+- The backend generates presigned GETs using a scoped read credential; upload/admin operations use separately scoped write privileges. Credentials reside in deployment secrets. R2 presigned URLs use the R2 S3 API domain, not a custom domain. Do not introduce Workers simply to proxy downloads.
+- Admin upload may use a short-lived presigned PUT to a predetermined private key; verify actual object size, type, SHA-256 and validity before marking Available. Compute/verify hash from trusted bytes; do not use multipart ETag as SHA-256 or trust an unverified client-provided hash. Enforce size and format bounds from the KURA-01 catalogue inventory, and reject unsafe EPUB archives (path traversal, oversized expansion, malformed manifests). Use existing parsers safely; no hand-written unzip pipeline.
+- Direct downloads require TLS. Range/resume must be tested on R2 and on the chosen HTTP client; only append if version and response range match expected offset, otherwise restart. Do not log URLs, signature query strings or credentials. A previously issued URL may remain usable until expiry even after revocation; mitigate with short TTL and avoid distribution outside the app.
+- R2 Standard has no internet egress fee; storage and operations are billed under current pricing/free allowances. Recheck rate and jurisdiction requirements before provisioning. No separate CDN infrastructure initially.
+- Preserve recoverable publication originals or backups independent of the live bucket, plus a mapping/hash manifest; R2 is distribution storage, not the sole backup. Establish restore tests before release.
+
+## 8. Flutter implementation
+
+### 8.1 Small module layout
+
+```text
+app/lib/
+  app/             # Shell, theme, localization, routing
+  auth/            # Browser handoff, session, secure credentials
+  library/         # Cached catalog, sync, filters, details
+  downloads/       # Download coordinator, protected storage, verification
+  readers/         # EPUB, PDF and audio adapters; position persistence
+  data/            # SQLite and HTTP client
+  settings/        # Profile, language, support, logout
+```
+
+Use one simple state management approach already familiar to the team. Widgets do not make arbitrary commerce requests; a library repository owns synchronization and cache. Prefer straightforward typed models, clearly labelled functions/comments around tricky invariants, and avoid duplicate repository/service layers for trivial operations. One app-wide audio player and one reader-session coordinator are sufficient.
+
+### 8.2 Local storage
+
+SQLite stores account-scoped library entries and file metadata, authorization snapshot references, download state, verified local path/version and format-specific positions. Use composite uniqueness or separate account databases; never share unscoped query results. A reading position records stable file/version plus EPUB locator, PDF page/offset or MP3 milliseconds. Save on meaningful position changes (debounced), pause/close and app lifecycle boundaries. Persist often enough to survive process death; do not rely solely on dispose. Positions are local only in v1. On file version change, use supported locator migration or a clear fallback; never silently apply unrelated positions.
+
+- Display cached data immediately after local account context is available.
+- Trigger one coalesced refresh at launch/foreground/manual refresh; bound HTTP timeout and retry. Keep prior snapshot on transport, authorization-refresh or server failure. An explicit verified session/account denial locks access; it is not an empty library response.
+- Validate a complete response and signed authorization, then atomically replace the account's effective catalog; reconcile downloaded entries against newly confirmed effective access. Discard stale in-flight responses after logout/account switch via an account/session generation guard.
+- Store files under private app-controlled paths, never public Downloads, external sharing locations or a user-supplied path. Exclude files and secrets from cloud backup/device transfer; verify actual Android/iOS settings. Use suitable iOS file protection that still permits approved lock-screen audio after first unlock; validate rather than assume.
+- Additional authenticated encryption, if needed, must use a reviewed library and device-protected keys. Large PDF/audio seeking cannot require loading an entire file into RAM. Prefer supported random access or a tightly controlled private temporary representation; prevent exported/plaintext leftovers, remove temporary data on close/crash recovery. Do not create a home-grown AES container, hardcode keys or introduce a public local file server. Any loopback reader dependency must be bound locally and tested for unauthorized access.
+- File download writes a partial file, verifies bytes/hash using bounded memory, applies required protection, then atomically finalizes. Handle disk space, cancellation, concurrent duplicate downloads, app restart and cleanup. V1 does not require a sophisticated OS background download service; persist progress and recover after interruptions. Audio background playback is required, distinct from background downloading.
+- On logout/account switch, immediately block old readers, cancel/stop work, clear credentials/snapshot and delete or irreversibly isolate local private data. Offline logout cannot promise server revocation until a connection is available; do not keep usable credentials simply to retry logout. Document bounded server-session expiry and any best-effort revocation mechanism. No other account may read the old data during asynchronous cleanup.
+
+### 8.3 Reader laboratory (KURA-01)
+
+Begin with legally authorized real fixtures, including a representative reflowable EPUB, the actual Bible EPUB/navigation assets if relevant, a complex/large PDF, and a long MP3. Include corrupted and truncated fixtures. Test Android and iOS physical devices, not just simulators. No backend or production credentials in this phase.
+
+| Capability | Evidence |
+|---|---|
+| EPUB/PDF package | Successful builds on both platforms; actual format rendering, contents, navigation, fonts/themes, locator/page restoration, accessibility basics. |
+| Audio | Long MP3, seek, speed, background/lock-screen playback, interruptions, Bluetooth, resume and resource cleanup. |
+| Protection | Private file locations, backup exclusion, unauthorized access tests; evaluate additional encryption compatibility and memory use. |
+| Lifecycle | Rapid open/close, app killed, reopen, offline restart, corrupt file, low space and account-context isolation with lab fixtures. |
+| Performance | Cold/warm open times and peak memory on agreed devices with fixture metadata; no full-file memory allocation for large assets. |
+| Compatibility | Inventory legacy custom Bible navigation, bookmarks and other essential functionality; test the selected package against required features. |
+
+Select one reader package after evidence, retain a separate PDF engine only if justified. Report limitations, exact tested dependency versions and device/OS versions. Do not start the backend while required core reader capability is unproven or silently deferred.
+
+## 9. Security and operational minimum
+
+| Risk | Control |
+|---|---|
+| User ID substitution / IDOR | Actor from verified session, per-file effective-grant authorization, negative cross-account tests. |
+| Credential leakage | Server secrets only, token hashes at rest, secure mobile storage, HTTPS, logs redacted. |
+| Forged or duplicate purchase events | Signed raw body, timestamp, event uniqueness, canonical order read, serialized apply and atomic result. |
+| Old purchase restores access | Re-evaluate current source under order serialization; refund/source invariants. |
+| Local file sharing | App-private storage, OS protection, backup exclusions, account isolation, no export; documented threat limits. |
+| Malicious publication | Trusted uploader capability, file limits, archive/parser validation, disable unnecessary reader script/network privileges and unsafe navigation. |
+| Abuse | Rate-limit sign-in/exchange, refresh, integration and download-authorization endpoints using existing platform/proxy or lightweight service controls; do not add Redis solely for this. |
+| Cache/data leak | Private no-store API responses, separate environments, sanitized logs, no public library cache. |
+| Data loss | Automated PostgreSQL backups, R2 originals/manifest backup, restoration drill; WordPress integration configuration backed up. |
+
+Deploy the Phoenix service as a single release/container or ordinary service on existing suitable infrastructure; no orchestration platform required. Separate staging/production secrets, DBs and R2 resources. Run explicit database migrations and verify rollback compatibility. Use TLS, secret rotation, health checks and basic service monitoring. Track library latency/errors, synchronization lag, retry/exhausted counts, and download-authorization errors without logging tokens, full signed URLs or customer reading history. Staff must be able to locate a failure by request/event/order reference. Define backup retention and alert ownership before production; do not invent numeric SLOs beyond the accepted performance targets without evidence.
+
+The existing BookKart security issues warrant an independent remediation task immediately: inventory deployed WooCommerce keys and permissions, rotate/retire exposed credentials safely, assess stored passwords and shared encryption keys, and investigate any actual compromise. Do not assume that replacement alone remediates past exposure. No production secrets or changes are authorized by this spec.
+
+## 10. Migration and release
+
+1. Inventory installed WordPress sites/plugins, legacy purchase and free-content rules, product/variation IDs, guest orders, manual grants, refund history, file formats/versions and existing store app identifiers. Identify the authoritative source for each.
+2. Create a reviewed mapping from historical product/line scope to publications/files; copy originals to private R2, hash and verify them; avoid putting legacy public URLs into the new API.
+3. Dry-run idempotent import using the same source grant keys and eligibility logic; produce counts by eligible, imported, revoked, guest-unresolved, unmapped and failed. Compare effective grants to independently calculated expected access. No guesswork on ambiguous orders or identity.
+4. Enable incremental synchronization in staging, then approved production cutover; reconcile changes during the import window with overlapping scans. Retain old reader path until compatibility, security and migration are accepted. Do not mutate legacy orders to make migration easier.
+5. Verify existing Android application ID/signing and iOS bundle ID/team/listing continuity. If feasible, release as an update; preserve old downloads/progress only if safe and compatible. Otherwise explain reauthentication/re-download and approved migration limitations. Do not reuse insecure legacy encryption keys.
+6. Release with staged rollout, support runbook and a tested rollback plan. Rollback must not lose purchase grants or reintroduce known exposed credentials. Validate app store policies, privacy disclosures and account-deletion handling at submission. No in-app purchasing links in v1.
+
+## 11. Test and acceptance matrix
+
+| ID | Scenario | Required result |
+|---|---|---|
+| T-01 | Paid digital item; unpaid/EFT/failed item; mixed physical/digital order | Only verified eligible scopes granted; digital access not blocked by unrelated fulfillment. |
+| T-02 | Same event concurrent delivery; same item in repeated snapshots; lost acknowledgement | Exactly one source grant per scope; stable successful result. |
+| T-03 | Refund followed by delayed payment notification; correction/restoration | Current canonical state wins; audited restoration only when verified. |
+| T-04 | Two purchases of same title; refund one | Remaining grant preserves access; no duplicate visual title. |
+| T-05 | EPUB-only purchase, separately sold MP3, bundle, mapping edited later | Exact sold scope enforced; historical rights unchanged. |
+| T-06 | Failed event, scheduler downtime, reconciliation overlap, unmapped/guest order | Retry/reconcile without missing or duplicate grants; ambiguous cases visible and not guessed. |
+| T-07 | Forged signature, replay, invalid code/PKCE, token expiry/revocation (rotation if approved), IDOR | Denied; no unauthorized mutation or URL. |
+| T-08 | Cached library offline, server 500/timeout, malformed response, complete empty success | Preserve valid cache on failures; apply only authoritative complete success. |
+| T-09 | Cross-account switch during refresh/download/playback; logout offline | Old session cannot update new cache or expose old file; local access stops immediately. |
+| T-10 | R2 expired URL, bad hash, wrong range/version, disk full, kill during finalization | Recover safely; never open incomplete/unverified file. |
+| T-11 | Offline reboot, authorization expiry, clock rollback, refund on next sync | Enforce approved policy; no false revocation on network error; confirmed denial stops access. |
+| T-12 | EPUB/PDF/MP3 fixtures, background audio, position persistence | Real-device evidence; no unbounded large-file memory allocation. |
+| T-13 | Archive/retire/replace publication version | Existing ownership preserved or reviewed withdrawal; no dangling entitlement. |
+| T-14 | Migration rerun, historical reconciliation, backups/restore, rollback | No unexplained eligible purchase loss; reproducible counts and verified recovery. |
+| T-15 | Cache/open/sync/purchase latency | Meets product P-01–P-04 targets in agreed benchmark conditions, or documented blocking variance. |
+
+Use unit tests for state/eligibility decisions, integration tests with real PostgreSQL for transactions/constraints, WordPress staging tests with installed WooCommerce/payment gateways, Flutter widget/integration tests for cache/account isolation, and physical device QA for reader behavior. Minimal CI: formatting/lint, tests and reproducible builds for the changed component; add full platform build evidence before release. Before each merge recommendation independently verify exact diff/head, required CI and relevant authority references; report actual run evidence, not an agent's claimed pass.
+
+## 12. Delivery and decision gates
+
+| Phase | Technical boundary |
+|---|---|
+| KURA-01 | Standalone lab only; selected engines, real fixture proof, device/OS baseline, protected storage feasibility, legacy feature inventory. |
+| KURA-02 | A: scaffold Phoenix/Ash/Repo/CI; B: core resource definitions and migrations; C: authorized library and R2 download proof; finalize scope/version and offline policy. |
+| KURA-03 | Small plugin, actual identity exchange, paid/refund events, retries/reconciliation, admin UI; staging E2E and account ownership proof. |
+| KURA-04 | Flutter integrated local-first library, protected downloads, localized polished UI, account/session isolation and performance. |
+| KURA-05 | Idempotent migration, dry-run evidence, source reconciliation and store continuity. |
+| KURA-06 | Security and recovery tests, release builds, privacy/store checks and controlled deployment. |
+
+Keep each slice bounded. Record unrelated findings separately instead of expanding a slice. Architecture decisions not yet approved: final identity/session implementation, canonical order synchronization details (revision alternative only if justified), exact package versions, minimum OS, offline expiry and encryption requirement, historical mappings, partial refund semantics, hosting target, backup retention and store listing continuity. Proposed route names, session lifetimes, retry budget/backoff and signed snapshot implementation are defaults subject to validation; no infrastructure or production data has been changed.
+
+## 13. Revision and repository handling
+
+- v0.3.0: native Ash extensions, ten-resource baseline (Token replaces Session candidate; immutable scope FK and narrow audit added), Ash-owned business rules, durable async receipt via Oban and fixed bearer versus rotating refresh decision gate. Detailed commands, constraints and acceptance in KURA-BOOT-001. No runtime validation or repository mutation.
+- v0.2.0: Kura product/repository naming; document and phase identifiers changed from `VR-*` to `KURA-*` one-for-one. Added three-domain/eight-resource candidate, UUIDv7 conventions, native Igniter scaffolding, migration/CI checks and bounded backend slices. The canonical-read purchase synchronization was the default; v0.3.0 retains canonical reads but changes receipt/processing semantics.
+- The repository metadata reports public visibility and size 0. These specifications have not been committed. Confirm intended visibility and sanitize internal security findings, secrets, licensed publication fixtures and customer data before any public commit.
+- Kura branding does not authorize renaming existing mobile app identifiers, changing WordPress identity namespaces, provisioning domains, or adding multi-tenancy. No implementation/runtime acceptance is claimed.
+
+## 14. Verified technical references
+
+Public documentation checked 2026-12-13; verify again when pinning dependencies or preparing release.
+
+- [Ash documentation](https://ash.hexdocs.pm/) — current framework and integrations.
+- [Igniter project generator](https://igniter-new.hexdocs.pm/Mix.Tasks.Igniter.New.html), [Phoenix project generator](https://phx-new.hexdocs.pm/Mix.Tasks.Phx.New.html), [Ash generators](https://ash.hexdocs.pm/generators.html), [AshPostgres migrations](https://ash-postgres.hexdocs.pm/migrations-and-tasks.html) — bootstrap and schema workflows; verify installed task flags.
+- [Cloudflare R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) — S3 endpoint and temporary object authorization.
+- [R2 upload objects](https://developers.cloudflare.com/r2/objects/upload-objects/) and [storage classes](https://developers.cloudflare.com/r2/buckets/storage-classes/) — upload and Standard storage behavior.
+- [R2 pricing](https://developers.cloudflare.com/r2/pricing/) — current storage/operations and egress policy.
+- [WooCommerce HPOS](https://developer.woocommerce.com/docs/features/orders/high-performance-order-storage/), [order queries](https://developer.woocommerce.com/docs/features/orders/wc-get-orders/) and [payment gateway API](https://developer.woocommerce.com/docs/features/payments/payment-gateway-api/) — order authority, CRUD and payment completion.
+- [Action Scheduler API](https://actionscheduler.org/api/) — native job scheduling.
+- [RFC 8252: OAuth for Native Apps](https://datatracker.ietf.org/doc/html/rfc8252) — browser-based authorization and PKCE.
+- [flutter_readium](https://pub.dev/packages/flutter_readium), [flureadium](https://pub.dev/packages/flureadium), [pdfrx](https://pub.dev/packages/pdfrx) (fallback candidate), [just_audio](https://pub.dev/packages/just_audio), [just_audio_background](https://pub.dev/packages/just_audio_background) — candidate libraries; runtime compatibility remains unproven.
+- [Android app-specific storage](https://developer.android.com/training/data-storage/app-specific), [Android backup rules](https://developer.android.com/identity/data/autobackup), [Apple file protection](https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files) — OS-level baseline; validate actual configuration.
+- [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) and [Google Play consumption-only guidance](https://support.google.com/googleplay/android-developer/answer/10281818?hl=en) — release policy.
+
+The previous source review inspected selected files in the private [BookKart repository](https://github.com/Carpe-Diem-Media/voelgoed_bookkart), including `lib/screens/dashboard/dashboard_repository.dart`, `lib/screens/liberary/component/purchase_book_list.dart`, `lib/network/network_utils.dart`, `lib/store/app_store.dart`, `lib/utils/database_helper.dart`, `lib/screens/bookView/view/audio_book_player_screen.dart` and `android/app/src/main/kotlin/com/iqonic/bookkart_flutter/FileEncryptionUtils.kt`. These findings do not establish deployed behavior or live root cause. No code, CI, runtime or migration acceptance is claimed by this specification.

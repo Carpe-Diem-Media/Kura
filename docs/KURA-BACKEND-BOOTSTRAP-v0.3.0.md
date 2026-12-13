@@ -1,0 +1,301 @@
+# Kura — Backend Bootstrap Specification
+
+| Field | Value |
+|---|---|
+| Document | KURA-BOOT-001 |
+| Version | 0.3.0 |
+| Date | 2026-12-13 |
+| Repository | Carpe-Diem-Media/Kura |
+| Authority | KURA-PROD-001 and KURA-TECH-001 v0.3.0; this document details their backend implementation |
+| Status | Proposed implementation baseline; documentation-verified, runtime not executed |
+| Companion script | `kura-bootstrap-v0.3.0.sh` |
+
+## 1. Mandate and scope
+
+One API-only Phoenix application (`:kura`, `Kura`, `KuraWeb`), one AshPostgres repository (`Kura.Repo`), one PostgreSQL database, one supervised Oban instance, one WordPress plugin, Flutter and private R2. Ash resources/actions/policies are the business and persistence authority. Phoenix is HTTP transport. WordPress is commerce and identity authority; Kura is the effective access authority. No umbrella, parallel Ecto schemas, generic repository wrapper, enterprise workflow engine, event sourcing, AshJsonApi, GraphQL, Redis, external queue, custom admin dashboard, Oban Pro, or custom DRM. Use native capabilities before custom code.
+
+Do not skip KURA-01 laboratory (reader and protection feasibility). KURA-02A may scaffold in parallel if separately authorized; it does not authorize publishing any files or building speculative features. No production credentials, real customer data, licensed fixtures, or internal security findings in a public repo. No Git mutation or deployment is implied by this document.
+
+## 2. Dependency and installation decisions
+
+Hex package listing observed 2026-12-13; listed releases are not a solved compatibility set. Use stable releases only; lock the actual compatible resolution and record Elixir/OTP versions, PostgreSQL major, generator archive versions and `mix.lock`. Several documentation pages lag the newest Hex listing. Check `mix help` and dependency metadata of the installed versions before execution, especially AshAuthentication. Do not upgrade merely to hit a number.
+
+| Package | Observed stable release | Use |
+|---|---|---|
+| phoenix | 1.8.18 | API, plugs, JSON, health, supervision |
+| ash | 3.41.0 | Domains/resources/actions/policies/types |
+| ash_postgres | 2.16.0 | Persistence, transactions, generated migrations |
+| igniter | 0.9.0 | Installer and code generation; development/test tool, not a production API |
+| igniter_new | 0.5.35 | Generator archive observed; resolve compatible current archive |
+| ash_authentication | 4.15.4 | User/token generation, verified identity strategy, signed revocable bearer tokens |
+| ash_state_machine | 0.3.1 | Declared lifecycle transitions; native guards and transactions remain essential |
+| ash_phoenix | 2.3.26 | Framework integration helpers when useful; no forms or LiveView UI required |
+| ash_oban | 0.10.3 | Durable background resource actions; installs Oban |
+| oban | 2.24.2 | PostgreSQL jobs/retries, one queue system |
+| req | resolve stable | Bounded outgoing HTTPS for WordPress and potentially R2 signing/requests |
+| Ecto SQL/Postgrex, Bandit, JSON encoder, telemetry | installer-resolved | Keep native Phoenix/Ash dependencies; avoid duplicate clients or repos |
+
+R2: evaluate maintained SigV4 presigner (e.g. ExAws S3 with required dependencies or supported Req-compatible signer) at KURA-02C; prove the actual SDK supports presigned GET/PUT, content restrictions, range/resume and R2 endpoint. Do not assume an HTTP signing helper produces presigned URLs. One implementation, no handwritten SigV4. Offline signature library selected separately after KURA-01; no handrolled crypto. AshAuthenticationPhoenix is not needed for native JSON transport unless its route helpers materially simplify the verified WP flow; no password/magic-link strategy, Swoosh or HTML sign-in UI. No AshPaperTrail by default: a narrow entitlement audit resource meets the actual need.
+
+## 3. Domain/resource map
+
+Ten baseline persistent Ash resources (including framework-managed Token), plus Oban's own migration tables; not ten custom infrastructure systems. The previous eight-resource candidate is refined by removing duplicate Session, adding Token, making scope a real FK target, and adding a narrow append-only audit. Optional refresh-specific persistence is gated, not silently installed.
+
+| Domain | Resource | Table | Phase |
+|---|---|---|---|
+| Kura.Accounts | User | users | 02A scaffold; 02B complete |
+| Kura.Accounts | Token | tokens | 02A installer; 03 auth acceptance |
+| Kura.Library | Publication | publications | 02B |
+| Kura.Library | PublicationScope | publication_scopes | 02B |
+| Kura.Library | PublicationFile | publication_files | 02B |
+| Kura.Library | Entitlement | entitlements | 02B |
+| Kura.Library | EntitlementChange | entitlement_changes | 02B |
+| Kura.Integrations | ProductMapping | product_mappings | 03 |
+| Kura.Integrations | OrderSync | order_syncs | 03 |
+| Kura.Integrations | IntegrationEvent | integration_events | 03 |
+
+Relationships: User 1:N Entitlement; Publication 1:N Scope; Scope 1:N File versions, grants, product mappings; Entitlement 1:N changes. OrderSync has unique external order identity; event and entitlement commercial references retain source site/order IDs. They need not FK to an order replica. Token schema is owned by AshAuthentication, not by our UUID convention. OrderSync is a coordination record, not a workflow. Scope is an immutable rights identity, not a separate catalogue subsystem. An EPUB and MP3 sold separately have distinct scopes; a bundle has multiple mappings. One file per scope version initially; separate audio tracks or multi-asset editions require demonstrated requirement and a future spec revision.
+
+## 4. Exact schema requirements
+
+Notation: `!` = required/non-null; `?` = nullable. `uuid` = PostgreSQL native UUID, app-generated UUIDv7 for custom resources; `bigint` = signed 64-bit PostgreSQL integer (reject source IDs outside 1..2^63-1); `time` = `:utc_datetime_usec`; `text` = Ash string, PostgreSQL text; `enum` = Ash atom with constrained values or Ash.Type.Enum; use check constraints for critical stored values. All custom tables include `id uuid!`, `inserted_at time!`, `updated_at time!` (audit append-only despite timestamp convention). Required FKs restrict deletion, no automatic ownership/history cascades. Keep framework Token/Oban primary keys, indexes, columns and cleanup as generated. `source_site` is a configured immutable namespace, not a client-selected URL; one store initially. No generic exposed writes.
+
+| Resource | Fields beyond common columns |
+|---|---|
+| User | source_site text!, wp_user_id bigint!, email ci_string?, display_name text?, status active/disabled!, disabled_at time? |
+| Token | Framework-generated token metadata (JTI, subject, purpose, expiry and any framework-required fields); verify actual generated columns/indexes; no raw token storage or hand-maintained duplicate schema. |
+| Publication | title text!, author text?, description text?, cover_url text?, language text! (default af), status draft/published/archived!, published_at time?, archived_at time? |
+| PublicationScope | publication_id uuid!, key text!, format epub/pdf/mp3!; immutable publication/key/format; no status unless a later requirement warrants one |
+| PublicationFile | scope_id uuid!, version integer! (>0), object_key text!, mime_type text!, size_bytes bigint! (>0), sha256 text? (required for verified/available/retired; exactly 64 lower-case hex), status pending/verified/available/rejected/retired!, verified_at time?, available_at time?, retired_at time?, retirement_reason text? |
+| Entitlement | user_id uuid!, scope_id uuid!, source_site text!, source_kind purchase/manual/free!, source_ref text!, wp_order_id bigint?, wp_order_item_id bigint?, status active/revoked!, granted_at time!, revoked_at time?, revocation_reason text?, operator_block boolean! default false |
+| EntitlementChange | entitlement_id uuid!, kind grant/revoke/restore/correct_owner!, actor_kind integration/operator/system!, actor_ref text!, reason text!, correlation_ref text!, old_user_id uuid?, new_user_id uuid!, old_status active/revoked?, new_status active/revoked! |
+| ProductMapping | source_site text!, wp_product_id bigint!, wp_variation_id bigint! default 0, scope_id uuid!, status active/inactive! |
+| OrderSync | source_site text!, wp_order_id bigint!, last_snapshot_hash text?, last_synced_at time? |
+| IntegrationEvent | source_site text!, external_event_id text!, event_type text!, wp_order_id bigint!, payload_hash text!, status received/retryable/applied/rejected/exhausted!, attempt_count integer! default 0, last_error_code text?, processed_at time?, replay_of_id uuid? self FK |
+
+User installer adaptation: remove email uniqueness/required password strategy assumptions if generated; retain any required AshAuthentication subject lookup action; use stable site/user identity. Do not generate User or Token twice. No public registration, direct `get_by_email` sign-in or unrestricted token issue. UUIDv7 for User only if compatible with generated subject configuration; adjust before first migration. Token is exempt from custom timestamp/UUID requirements.
+
+Use `migration_types wp_user_id: :bigint` (and equivalent per resource) in AshPostgres DSL for custom ID/size fields; check actual storage type and round-trip a value > 2^31-1. Ash `:integer` is not a promise of SQL bigint. If needed use `storage_types` in accordance with the installed version. Validate 64-bit bounds in actions and DB. Use enum modules only for format/source/audit kinds if helpful; AshStateMachine can generate status itself (`state_attribute :status`). Do not declare a competing generated enum with different values/defaults. Default non-null status at the correct initial state; DB checks verify allowed status and important conditional fields.
+
+### 4.1 Required identities, indexes, checks
+
+| Table | Unique constraint / identity | Other requirements |
+|---|---|---|
+| users | `(source_site, wp_user_id)` | positive ID; email not unique; valid status |
+| tokens | framework-generated | retain required subject/purpose/JTI/expiry indexes; test revocation and cleanup |
+| publications | PK | nonblank title; status check |
+| publication_scopes | `(publication_id, key)` | immutable scope and allowed format; publication FK |
+| publication_files | `(object_key)`, `(scope_id, version)`; partial unique `(scope_id) WHERE status = 'available'` | version/size positive, hash/verification time when verified or previously available, terminal timestamps; scope FK |
+| entitlements | `(source_site, source_kind, source_ref, scope_id)` | user/scope FKs; index `(user_id,status,scope_id)`; index `(source_site,wp_order_id)`; purchase requires both positive order/item IDs; other source kinds do not pretend to be orders; revoked requires reason/time |
+| entitlement_changes | PK | entitlement, old/new user FKs; index `(entitlement_id,inserted_at)`; immutable, no update/destroy actions |
+| product_mappings | `(source_site,wp_product_id,wp_variation_id,scope_id)` | product >0; variation >=0; index lookup by site/product/variation/status |
+| order_syncs | `(source_site,wp_order_id)` | positive order ID; lock row initialized without resetting existing metadata |
+| integration_events | `(source_site,external_event_id)` | order >0, attempts >=0, hash nonblank, status; index `(status,inserted_at)` and `(source_site,wp_order_id)`; replay_of FK; terminal processed time |
+
+Use Ash identities for ordinary uniqueness and `postgres.custom_indexes` for partial current-file uniqueness and query indexes; `postgres.check_constraints` for DB checks, references for deletion behavior. Verify the generated DDL, including SQL representation of enum/status values. No nullable unique key loophole: non-variation is explicit zero. A canonical purchase source reference is `order:<order_id>:item:<item_id>` generated by Kura from trusted facts. DB uniqueness excludes user ID, so the same source/scope cannot be granted to two users. Source site must match verified user's site for purchase grants. Support corrections update existing grant only in an explicit audited action; never delete/recreate to evade uniqueness. Scope immutability is enforced by no update/destroy actions, restricted DB permissions and reviewed migration discipline; FK prevents dangling scope.
+
+## 5. Business logic lives inside Ash, with clean transport boundaries
+
+- Ash domains expose narrow code interfaces and generic actions for cross-resource commands (`read_library`, `authorize_download`, `apply_order_snapshot`, `replace_file`, `correct_owner`). Resources own named CRUD actions with explicit accepted attributes, policies, identities, validations, changes, calculations and transitions. Generic actions orchestrate other actions inside an explicit transaction where needed; no assumptions that all generic actions are automatically transactional. Use custom `Ash.Resource.Change`/`Validation` modules for reusable complex logic and simple pure Elixir helpers for deterministic eligibility decisions. Prefer normal functions over a new abstraction layer. Do not put all logic in a gigantic resource file.
+- Phoenix router/controller authenticates raw request, validates shape/size, establishes trusted actor, invokes domain action and renders an allowlisted response. HMAC validation belongs at ingress, not in purchase rules. User/session and service auth plugs are distinct. No `authorize?: false` in controllers, generic public CRUD, client-supplied actor IDs, broad policy bypass or exposing storage keys in JSON.
+- `Kura.Integrations.WooCommerce` handles bounded signed HTTP and typed canonical snapshots; `Kura.Storage.R2` handles actual SDK calls. They do not decide access. Ash authorizes an exact file before the storage adapter signs; no user-controlled object path. Secret retrieval via runtime configuration. External side effects are not rolled back by PostgreSQL: uploaded objects are immutable, verify then publish, orphan cleanup separate; no network request inside an unbounded transaction. Oban is the executor, not an alternative business-rule engine.
+- Service and operator actors come only from validated service credentials/WordPress capability assertions. Worker actor is created or reloaded server-side; grant only exact scheduled actions and necessary reads. Actor context must never be taken from arbitrary job payload or request. Apply row-level user policies even when a controller has already authenticated. Test non-HTTP Ash calls too.
+
+## 6. Actions and lifecycles
+
+AshStateMachine extension on User, Publication, PublicationFile, Entitlement, ProductMapping, IntegrationEvent. Add the DSL and action definitions together after skeleton generation. Token expiry/revocation is managed by AshAuthentication; no extra state machine there. Scope, OrderSync and EntitlementChange do not have independent workflows. Initial states and allowed transition names are explicit. No generic update accepts status; no wildcard transitions. Always use atomic transition checking or transactionally re-read/lock persisted state for non-atomic work; a stale record must never authorize a transition. State-machine checks do not replace guards, policies or DB constraints.
+
+| Resource | Action / transition | Guard and side effect |
+|---|---|---|
+| User | register_verified → active | Verified WP identity, unique source; update only allowed profile fields on repeated exchange |
+| User | disable: active → disabled | Verified WP security event or operator; revoke subject tokens, stop online access; preserve grants |
+| User | reactivate: disabled → active | Verified restoration; never resurrect old tokens |
+| User | sync_profile, read_self | No identity mutation; account ownership/policy |
+| Publication | create_draft → draft; edit_metadata | Authorized operator; stable ID, title valid |
+| Publication | publish: draft → published; republish: archived → published | At least one current verified available file and valid metadata; record time |
+| Publication | archive: published → archived | Stop new catalogue assignments, preserve prior sold rights and existing downloads |
+| Scope | create_scope; read | Operator, stable format/rights key; no generic update/delete; maps and grants must reference valid scope |
+| File | create_upload → pending | Authorized scope, immutable unique object key/version; expected MIME/size |
+| File | verify: pending → verified | Confirm actual R2 bytes/hash/format with bounded verification, trusted metadata; HEAD/ETag alone is insufficient SHA-256 proof |
+| File | reject: pending → rejected | Integrity/format failure; terminal; new version for retry |
+| File | release: verified → available | Exact valid scope, publish eligibility; one current version |
+| File | retire: available → retired | Replacement or explicit approved withdrawal; record reason/time; terminal; stop new URLs |
+| File | replace_file (orchestration) | Lock scope, retire old and release verified replacement in same tx; order writes to satisfy partial unique index; rollback leaves old current if failure |
+| Entitlement | grant_purchase / grant_manual / grant_free → active | Verified sold scope, immutable source, active/verified owner or explicit reviewed migration; insert grant and audit together; duplicate same evidence is no-op |
+| Entitlement | revoke: active → revoked | Source-specific refund/ineligibility or operator reason; operator_block true for manual override; record audit; other grants remain |
+| Entitlement | restore: revoked → active | Explicit verified correction, clear block only by authorized operator; audit; old event cannot restore |
+| Entitlement | correct_owner (same state) | Verified approved ownership transfer, matching source site, lock source/grant, audit old/new user and invalidate old effective access; no ordinary reconciliation reassignment |
+| EntitlementChange | record_change | Internal only within grant transaction; append-only; no status lifecycle |
+| ProductMapping | create_mapping → active; deactivate: active → inactive; reactivate: inactive → active | Operator, existing published scope and exact product/variation; purchased scope snapshot immutable |
+| OrderSync | ensure_order, record_applied | Only verified integration/worker; upsert identity without resetting metadata; lock before canonical read; metadata updates atomically with grants/event |
+| IntegrationEvent | receive → received | Valid raw HMAC, source/event/order, payload hash; idempotent receipt; conflicting reuse rejected without mutating original |
+| IntegrationEvent | apply: received/retryable → applied | Latest authoritative snapshot under per-order serialization; transaction commits grants, audit, order metadata and applied status together |
+| IntegrationEvent | record_retry: received/retryable → retryable | Transient error; separate durable failure transaction after failed apply; bounded attempts, sanitized error code |
+| IntegrationEvent | reject: received/retryable → rejected; exhaust: received/retryable → exhausted | Permanent validation/mapping exception or final retry failure; terminal; visible support record |
+| IntegrationEvent | replay | Explicit approved correction creates new event linked to terminal event; no mutation of terminal event |
+
+Archived publications continue to resolve for prior paid scopes, including delayed delivery of a legitimately sold line; prevent new sale mappings without blocking historical grant recovery. File availability and entitlement are separate: owned title with unavailable file shows support/unavailable, not disappearance. For refunds of one of multiple purchases, effective access remains if any active grant exists. For retired files, local offline access policy remains separately governed; already-issued signed URL is valid until expiry. Rejected/retired file versions and applied/rejected/exhausted events are terminal; account and grant reactivation are explicit nonterminal exceptions.
+
+### 6.1 Representative Ash DSL (illustrative, compile against resolved versions)
+
+```elixir
+# lib/kura/library/publication.ex — excerpt, not a complete resource
+use Ash.Resource,
+  domain: Kura.Library,
+  data_layer: AshPostgres.DataLayer,
+  extensions: [AshStateMachine],
+  authorizers: [Ash.Policy.Authorizer]
+
+state_machine do
+  state_attribute :status
+  initial_states [:draft]
+  default_initial_state :draft
+  transitions do
+    transition :publish, from: :draft, to: :published
+    transition :archive, from: :published, to: :archived
+    transition :republish, from: :archived, to: :published
+  end
+end
+
+actions do
+  read :read do
+    primary? true
+  end
+  create :create_draft do
+    accept [:title, :author, :description, :cover_url, :language]
+  end
+  update :archive do
+    accept []
+    change transition_state(:archived)
+    change set_attribute(:archived_at, &DateTime.utc_now/0)
+  end
+  # Add publish/republish guards and actions before compile/acceptance.
+end
+
+# Temporary fail-closed policy until real scoped policies are implemented.
+policies do
+  policy always() do
+    forbid_if always()
+  end
+end
+```
+
+For non-atomic cross-resource transitions explicitly lock and re-read records or use the installed extension's supported `always_atomic?: true` option where appropriate; do not blanket-disable `require_atomic?`. Use a transaction and DB constraint for current-file replacement. `mix ash.codegen` does not generate business tests.
+
+## 7. Authentication — one system, no invented native refresh feature
+
+AshAuthentication stable 4.x documents token issuance/verification, token storage and revocation, OAuth/OIDC/custom strategies, but does not supply refresh-token rotation out of the box. Install the Accounts/User/Token scaffold without a strategy. Keep `store_all_tokens? true` and `require_token_presence_for_authentication? true` in the token configuration; secret from runtime; verify that the chosen bearer verification path actually checks token presence/revocation, signature, expiry, subject, purpose and active user. Configure supported issuer/audience checks or explicit verification at the boundary. Test JWT purpose separation so offline authorization cannot authenticate to API. Never treat `peek` or a decoded JWT as authentication. Use package token APIs and cleanup, not hand-written JWTs.
+
+Preferred minimal v1 **candidate pending KURA-03 product/security approval**: one revocable fixed-expiry bearer token per installation/sign-in (proposed 30 days maximum), secure storage on mobile, no silent refresh credential; at expiry reauthenticate in the OS browser against WordPress (existing web session may avoid password reentry). Token resource replaces standalone Session. Logout revokes presented token, local logout always clears account files/keys; disable/revoke-all revokes subject tokens. Validate per-request active user, token record and expiration. Bind installation ID as signed claim if required for offline snapshot and test enforcement. WordPress deactivation/credential-reset events must revoke Kura tokens; define reliable delivery and reconciliation before production. Long-lived bearer theft is a real risk despite revocability; approve duration and recovery UX, shorten if needed. Offline authorization is independent; online auth expiry alone is not a confirmed refund.
+
+If product/security requires short-lived access plus silent refresh (earlier proposed 15 min access/30 day inactivity/90 day absolute), retain AshAuthentication for access JWT and add only the necessary session-family and hashed refresh-credential ledger with atomic rotation, consumed-token replay detection, expiry, family revocation and lost-response behavior. This is a gated change (two extra tables or a proven maintained equivalent), not a second authentication system; no raw refresh token DB storage. Do not use longer-lived access tokens pretending to be rotating refresh, or accept arbitrary JWTs. Update API and migrations after gate. The default bootstrap has no `/auth/refresh` endpoint; `/auth/exchange` and `/auth/logout` are enough until this choice is settled. Browser code/PKCE single-use flow, exact redirect/state, issuer/subject, WP user identity and failure handling must be proven using actual WP integration; install no password strategy, email-only lookup or token-minting endpoint accepting a WP user ID. Use a maintained OAuth/OIDC integration if viable; otherwise minimal reviewed handoff. No production auth bypass for fixture tests.
+
+## 8. AshOban and WooCommerce: one queue at each boundary
+
+This changes v0.2's synchronous backend acknowledgement. WordPress Action Scheduler is only responsible for outbound delivery/retry and missed-hook scans; Kura Oban owns accepted event processing, bounded retries and backend reconciliation. Both exist on their respective systems, no external broker. This avoids WP callback worker starvation and long webhook response times.
+
+1. WooCommerce records immutable sold scope IDs per line at purchase/qualification using the approved mapping and CRUD/HPOS-compatible hooks. Queue durable event ID, source, order ID/type; signed raw-body request with bounded size, timestamp, event ID. Fresh timestamp/signature on retry, stable event identity/hash. No API request in checkout. Durable WP scanning repairs missed enqueue gaps.
+2. Kura verifies signature/clock/shape/site and upserts the receipt with unique event ID. Same ID/hash returns same receipt; conflicting hash returns 409, never overwrites original. Atomically insert job with receipt in same Repo transaction, or prove a durable pending receipt repair path before returning 202. Duplicate accepted receipt returns 202 or 200 with explicit receipt status; acceptance is not applied ownership. WP stops delivery retries only after durable acceptance; backend errors before receipt remain WP retryable. Provide admin receipt/status visibility. Do not use HTTP 202 as proof of grant.
+3. AshOban IntegrationEvent trigger invokes an explicit apply action. Use named queue `:woocommerce` initially concurrency 2; configure actual queue in Oban startup and stable worker/scheduler names. Trigger immediate on receipt via `run_oban_trigger` (verify transaction semantics) with `scheduler_cron false` if relying on explicit scheduling. Use a bounded repair scan for receipts lacking a live job and reconciliation through the same action. Do not combine unbounded per-minute trigger polling with Oban retries: uniqueness alone is not exactly-once. If the generated trigger cannot meet atomic enqueue/retry semantics simply, use one ordinary Oban worker with transactional insert for receipts and AshOban scheduled reconciliation actions; no duplicate worker path. Oban `max_attempts` plus durable event attempt counter and explicit repair guards prevent exhaustion loops. Start with 6 attempts; test discard, crash before attempt update, lost acknowledgement and exhausted state. The job is an execution record; event is business receipt. `on_error`/repair must conditionally mark terminal only if still nonterminal; no false terminal on successful apply. Use Oban backoff rather than another scheduler per retry.
+4. Worker acquires/initializes OrderSync unique row then serializes **before fetching** authoritative current order snapshot, not after competing fetches. Bound lock wait, HTTP timeout, transaction duration and concurrency; e.g. lock wait 2 s and outbound HTTP 5 s initial tuning, prove pool availability. Lock event and order in consistent order across workers and support correction paths; never lock unrelated orders. Within transaction validate ownership, source eligibility, refunds and stored sold scope; apply named entitlement actions, audit changes, update snapshot hash and mark applied. If no valid snapshot, no grant/revoke based on failure. Transactions should be short; external read inside order serialization is a deliberately bounded exception. Alternative monotonic source revision only after proof; never timestamp-only ordering.
+5. Failed apply rolls back grant changes. Persist sanitized retry state in separate transaction (or worker lifecycle hook) and return retryable failure to Oban. Permanent errors reject; last failure exhausts visibly; reconciliation and replay cannot bypass audit/manual blocks. Repair only recoverable events, not terminal ones. Job cancellation/discard/kill handling must be tested. WordPress and Kura reconciliation use overlapping bounded scans and new receipts, never revoke from a partial page. Track receipt age, apply lag and terminal exceptions, and verify normal purchase visibility target. No blind email claim or reassignment. Full line/order refund revokes that source; ambiguous partial refunds require reviewed policy. Snapshot carries actual paid and refund evidence, not a naked status.
+
+## 9. Generator workflow and handoff
+
+Run the companion shell script from a fresh local clone. It intentionally stops after generation, never creates/migrates a DB explicitly, deploys, pushes or commits; installers may generate migration files and offer prompts, which must be reviewed. Requires Bash, Git, compatible Elixir/OTP and PostgreSQL available for later tests. No overwriting existing backend. Archive installs affect developer machine; pin recorded versions for reproducibility. The script is syntax-checked only, not run under Mix. Commands use documented flags, but verify locally with `mix help` and recover partial generator changes manually; do not rerun blindly. Staging gates are not bypassed by scaffolding.
+
+```bash
+# From the Kura root; use path to downloaded script or copy it into scripts/.
+bash /path/to/kura-bootstrap-v0.3.0.sh foundation
+# Review installer output; complete Accounts, repo, deny-by-default policies.
+# After KURA-02A gate and KURA-01 as planned:
+bash /path/to/kura-bootstrap-v0.3.0.sh library
+# Complete state machines, resource attributes, enum constraints and business actions.
+# At KURA-03 only, after library/R2 proof:
+bash /path/to/kura-bootstrap-v0.3.0.sh integration
+```
+
+The resource generator emits field/relationship skeletons. It does not create the identities, check/partial indexes, lifecycle DSL, actors, policy semantics or integration logic. The script intentionally adds no state-machine extensions to incomplete resources; add extensions + DSL together before compilation. It intentionally avoids broad default CRUD. Inspect generated module paths and domain registration; code generator may use paths based on configured conventions. Add inverse `has_many` relationships only where needed for actual queries; no parallel context. Use `mix ash.gen.enum` where supported or `use Ash.Type.Enum` directly for format/source kind; generated statuses via AshStateMachine. No custom Igniter generator necessary for a one-time bootstrap.
+
+### 9.1 Repository layout
+
+```text
+backend/
+  config/{config,dev,test,runtime}.exs
+  lib/kura/{application,repo,accounts,library,integrations}.ex
+  lib/kura/accounts/{user,token}.ex
+  lib/kura/library/{publication,publication_scope,publication_file,entitlement,entitlement_change}.ex
+  lib/kura/integrations/{product_mapping,order_sync,integration_event,woocommerce}.ex
+  lib/kura/storage/r2.ex
+  lib/kura_web/{endpoint,router}.ex
+  lib/kura_web/plugs/                 # user bearer and service HMAC auth
+  lib/kura_web/controllers/           # auth, library, download, integration, health
+  priv/repo/migrations/               # includes framework migration(s)
+  priv/resource_snapshots/            # actual path from generated config
+  test/{kura,kura_web,support}/
+  mix.exs
+  mix.lock
+```
+
+Review `Kura.Repo` uses AshPostgres.Repo, `:ash_domains` has exactly Accounts/Library/Integrations, formatter knows Ash extensions, Oban uses same Repo and is supervised after Repo, auth supervisor configured once, runtime config separates test/dev/staging/prod. No hardcoded signing secrets; `DATABASE_URL`, endpoint `SECRET_KEY_BASE`, auth signing key and WP/R2 keys only from environment/secret manager. Do not force missing integration secrets in unit tests; disable real integrations, provide test-only credentials under test config. Configure TLS, no public private response caching, rate limiting on auth/download/receipt ingress, redacted logs. No live admin UI generated.
+
+## 10. Migrations and SQL acceptance
+
+Ash resources are schema authority. Installer-generated Oban migrations own Oban internals; do not duplicate them with Ash resources. Token is an Ash resource with framework extension, schema generated through appropriate installer/AshPostgres workflow. Inspect pre-existing generated migrations/snapshots before codegen to avoid duplicates. Logical migration groups: (1) installer infrastructure/Oban, (2) accounts/token and library/scope/file/entitlement/audit, (3) integration mapping/order sync/events, (4) optional approved auth refresh evolution. Physical migration names/count chosen by generators; create related FKs in dependency order. Do not migrate unfinished generated scaffolds. Use native `postgres` DSL for types, indexes and checks wherever supported; for unsupported DB constraint, write a small reviewed reversible migration and document it so drift tooling does not remove it. Do not edit already deployed migrations/snapshots to conceal drift.
+
+```bash
+cd backend
+mix compile --warnings-as-errors
+mix ash.codegen create_reader_foundation --dry-run
+# Review planned DDL and snapshots before writing them.
+mix ash.codegen create_reader_foundation
+# Review generated diff. Set explicitly local DATABASE config first.
+mix ash.create
+mix ash.migrate
+mix ash.codegen --check
+```
+
+Repeat named codegen for `add_woocommerce_integration`. `--dev` only on disposable DB; no squash applied shared migrations. Commit migrations + snapshots + resources + lockfile together. For SQL checks inspect information_schema columns and pg_constraint/pg_indexes; verify actual bigint, UUIDs, non-null fields, delete restrictions, unique identities, partial unique file index, check constraints and enum representation. Attempt conflicting concurrent inserts using separate DB transactions and actual database enforcement; inspect query plans with representative library sizes. Reversible migrations: rollback new group on disposable DB, reapply, run tests; never rollback production without reviewed data-preservation plan. No direct SQL writes to business data except necessary coordination/DB constraints/data migration with reviewed semantics.
+
+## 11. API, local-first library and R2
+
+`POST /v1/auth/exchange`, `POST /v1/auth/logout`, `GET /v1/library`, `POST /v1/files/:id/download`, `POST /v1/integrations/woocommerce/events`, `/health/live`, `/health/ready`. Optional refresh endpoint only with approved auth gate. Admin routes limited to scoped WP staff use. Health readiness checks DB with bounded timeout; no dependency on WordPress/R2 for existing library readiness. Separate auth and webhook raw body pipelines; private no-store. Library query groups active grants by publication/scope, selects current available files and includes owned unavailable scopes clearly; archived previously owned titles still appear. Query using Ash relations/filtering and explicit loads, avoid N+1, no materialized library table. Return complete snapshot, signed offline authorization after policy approval; no commercial order data or raw object keys. R2 private object keys immutable/versioned, server creates scoped time-limited signed GET for exact authorized file. Validate expected length/hash; presigned URL is reusable bearer until expiry, not instant revoke; no raw signed URLs in logs. Download before consumption. No content files through Phoenix normal download route.
+
+## 12. Tests, CI and slice exits
+
+Use real PostgreSQL service in CI; configure Oban test mode (manual or inline as appropriate; use manual for enqueue/crash/transaction tests), do not run actual cron during unit tests. `MIX_ENV=test` migrate a fresh database; Phoenix generated aliases can invoke Ecto migrations, so inspect and align them with Ash/Oban migration path; no duplicate repo setup. Lockfile committed. One CI job is sufficient.
+
+```bash
+cd backend
+mix deps.get
+mix format --check-formatted
+MIX_ENV=test mix compile --warnings-as-errors
+MIX_ENV=test mix ash.codegen --check
+MIX_ENV=test mix ash.create
+MIX_ENV=test mix ash.migrate
+mix test
+```
+
+Verify installed codegen works in test env; if generator needs dev-only packages, use dev for drift check with matching domain configuration and test env for migrations/tests. CI must fail on pending migrations, unexpected dirty generated files, unauthorized access, schema mismatch and test failures. No fake success, no skipped required tests. Use SQL sandbox for normal tests and independent transactions for concurrency. Test actual installed version's auth/Oban behavior, not just mocks.
+
+| Slice | Required proof before advancing |
+|---|---|
+| 02A | Exact toolchain versions, single repo/supervisors, domains, auth no strategy exposed, fail-closed policies, Oban config/test mode, health routes, reviewed installer migrations, compile/CI. |
+| 02B | All core resources/constraints; positive/negative transitions, immutable scope, replacement rollback, duplicate grant across owners denied, two valid grants/refund one, operator audit in same tx, cross-account and unknown actor denied, migrations fresh/rollback/reapply. |
+| 02C | Fixture actor library complete, archived/withdrawn visibility, authorized signed R2 GET, unowned/retired/disabled denial, hash verification, no WP dependency; local R2 test bucket only and no production auth bypass. |
+| 03 | Actual WP code/PKCE or approved OIDC, identity binding, revoke/expiry/logout, refresh policy approved, event signature/replay, durable 202 + worker, retries/exhaustion/crash/repair, out-of-order refund, immutable mapping, guest/missing mapping handling, owner correction, reconciliation and observed delivery target. |
+| 04–06 | Existing product acceptance, mobile physical-device offline tests, historical purchase reconciliation, staging/release/security and recovery gates. |
+
+No merge recommendation without exact candidate diff/head, CI and authority reference verification. Report actual evidence and blockers. This file is a bootstrap plan, not a production code or runtime acceptance claim. Container used to author these files lacks Elixir/Mix/PostgreSQL/Docker; only script Bash syntax and document consistency can be checked here. The script does not implement production actions; implement them in the assigned vertical slices. No repository writes or infrastructure changes performed.
+
+## 13. Authority references (checked 2026-12-13)
+
+- Package releases: https://hex.pm/packages/ash ; https://hex.pm/packages/ash_postgres ; https://hex.pm/packages/phoenix ; https://hex.pm/packages/igniter ; https://hex.pm/packages/igniter_new ; https://hex.pm/packages/ash_authentication ; https://hex.pm/packages/ash_state_machine ; https://hex.pm/packages/ash_phoenix ; https://hex.pm/packages/ash_oban ; https://hex.pm/packages/oban
+- Igniter generator: https://igniter-new.hexdocs.pm/Mix.Tasks.Igniter.New.html ; Phoenix flags: https://phoenix.hexdocs.pm/Mix.Tasks.Phx.New.html
+- Ash generators: https://ash.hexdocs.pm/Mix.Tasks.Ash.Gen.Resource.html ; https://ash.hexdocs.pm/Mix.Tasks.Ash.Gen.Domain.html ; https://ash.hexdocs.pm/Mix.Tasks.Ash.Codegen.html
+- AshPostgres DSL: https://ash-postgres.hexdocs.pm/dsl-ashpostgres-datalayer.html ; migration workflow: https://ash-postgres.hexdocs.pm/migrations-and-tasks.html
+- AshAuthentication installer: https://ash-authentication.hexdocs.pm/Mix.Tasks.AshAuthentication.Install.html ; tokens/refresh limitation: https://ash-authentication.hexdocs.pm/tokens.html ; token resource: https://ash-authentication.hexdocs.pm/dsl-ashauthentication-tokenresource.html ; strategy: https://ash-authentication.hexdocs.pm/custom-strategy.html ; bearer helpers: https://ash-authentication.hexdocs.pm/AshAuthentication.Plug.Helpers.html
+- State machine: https://ash-state-machine.hexdocs.pm/getting-started-with-ash-state-machine.html (including stale non-atomic transitions)
+- AshOban: https://ash-oban.hexdocs.pm/getting-started-with-ash-oban.html ; https://ash-oban.hexdocs.pm/triggers-and-scheduled-actions.html
+- AshPhoenix: https://ash-phoenix.hexdocs.pm/readme.html
+- R2: https://developers.cloudflare.com/r2/api/s3/presigned-urls/ ; WooCommerce: https://developer.woocommerce.com/docs/features/orders/high-performance-order-storage/ ; Action Scheduler: https://actionscheduler.org/api/
