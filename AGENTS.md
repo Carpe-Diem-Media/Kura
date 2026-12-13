@@ -17,6 +17,12 @@ Read the [product](docs/KURA-PRODUCT-SPEC-v0.3.0.md) and [technical](docs/KURA-T
 - Review installer migrations and Ash snapshots before generating changes. Commit migrations with their snapshots. Never migrate unfinished scaffolding or rewrite deployed migrations.
 - Verify the assigned slice against section 12 of the bootstrap guide. Keep real integrations disabled in tests. Use synthetic fixtures and keep customer data, licensed files and internal security findings out of this public repository.
 
+## Cloudflare R2 development
+
+Use the Kura project MCP connection `cloudflare_voelgoed_reader` for the Voelgoed-Reader account. Verify the account and private `kura-dev` bucket before any storage operation. Keep public access disabled and use only synthetic fixtures.
+
+MCP uses Cloudflare OAuth. Kura signs downloads with separate S3 credentials scoped to object reads in `kura-dev`. Keep those credentials in the private development file below. Never log signed URLs or include them in evidence.
+
 ## Local development variables
 
 Use `~/.config/kura/.env` to save and retrieve Kura development variables and locally generated secrets. Read only the variables needed for the task. Keep the file private (mode `0600`) and outside Git.
