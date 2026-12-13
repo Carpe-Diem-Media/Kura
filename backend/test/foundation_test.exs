@@ -15,7 +15,10 @@ defmodule Kura.FoundationTest do
              Kura.Accounts.User
            ]
 
-    assert Ash.Domain.Info.resources(Kura.Integrations) == []
+    assert Enum.sort(Ash.Domain.Info.resources(Kura.Integrations)) == [
+             Kura.Integrations.MappingRevision,
+             Kura.Integrations.ProductMapping
+           ]
 
     assert Enum.sort(Ash.Domain.Info.resources(Kura.Library)) == [
              Kura.Library.Entitlement,

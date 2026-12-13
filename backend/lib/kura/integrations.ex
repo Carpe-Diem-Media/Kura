@@ -3,5 +3,7 @@ defmodule Kura.Integrations do
     otp_app: :kura
 
   resources do
+    resource Kura.Integrations.ProductMapping
+    resource Kura.Integrations.MappingRevision
   end
 end

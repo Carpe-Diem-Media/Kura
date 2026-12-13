@@ -6,6 +6,8 @@ defmodule Kura.Library.Publication do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshStateMachine]
 
+  require Ash.Query
+
   postgres do
     table "publications"
     repo Kura.Repo
@@ -57,7 +59,12 @@ defmodule Kura.Library.Publication do
 
     update :archive do
       accept []
-      change transition_state(:archived)
+      require_atomic? false
+      # Serialize against offer approval before reading its committed mappings.
+      change get_and_lock_for_update()
+      change transition_state(:archived, recheck?: true)
+
+      change before_action(&check_withdrawals/2)
       change set_attribute(:archived_at, &DateTime.utc_now/0)
     end
   end
@@ -82,5 +89,30 @@ defmodule Kura.Library.Publication do
 
   relationships do
     has_many :scopes, Kura.Library.PublicationScope
+  end
+
+  defp check_withdrawals(changeset, _) do
+    id = changeset.data.id
+
+    blocking =
+      Ash.Query.filter(
+        Kura.Integrations.ProductMapping,
+        scope.publication_id == ^id and
+          (status == :active or withdrawal_confirmed == false)
+      )
+
+    case Ash.read_one(Ash.Query.limit(blocking, 1), authorize?: false) do
+      {:ok, nil} ->
+        changeset
+
+      {:ok, row} ->
+        Ash.Changeset.add_error(
+          changeset,
+          "Withdraw and confirm WooCommerce product #{row.wp_product_id}, variation #{row.wp_variation_id} before archiving"
+        )
+
+      {:error, error} ->
+        Ash.Changeset.add_error(changeset, error)
+    end
   end
 end
