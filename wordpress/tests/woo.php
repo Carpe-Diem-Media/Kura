@@ -24,6 +24,12 @@ define('WP_INSTALLING', $argv[1] === 'install');
 define('WP_HTTP_BLOCK_EXTERNAL', true);
 define('DISABLE_WP_CRON', true);
 define('KURA_SITE', 'fixture');
+define('WP_ENVIRONMENT_TYPE', 'local');
+define('KURA_TEST_FIXTURE', true);
+$bridge = !WP_INSTALLING && getenv('KURA_BRIDGE') === '1';
+$config = $bridge ? json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR) : [];
+define('KURA_EVENT_KEY', $config['event_key'] ?? bin2hex(random_bytes(32)));
+define('KURA_SNAPSHOT_KEY', $config['snapshot_key'] ?? bin2hex(random_bytes(32)));
 define('KURA_MAPPING_KEY', bin2hex(random_bytes(32)));
 define('KURA_API_ORIGIN', 'https://kura.invalid');
 $table_prefix = 'proof_';
@@ -205,3 +211,144 @@ check(!$pending && !str_contains($html, 'Withdrawal pending') && !str_contains($
     'successful confirmation clears pending notice');
 check(purchase_snapshot(first_item($retry)) === $sold, 'historical bundle survives confirmed removal');
 echo "WooCommerce administration recovery passed.\n";
+
+// These authorities exist only in this network-isolated synthetic fixture.
+function fixture_account(int $id): ?array {
+    $user = get_userdata($id);
+    if (!$user || !get_user_meta($id, '_kura_fixture_revision', true)) return null;
+    return ['wp_user_id' => $id, 'email' => $user->user_email, 'display_name' => $user->display_name,
+        'security_revision' => (int) get_user_meta($id, '_kura_fixture_revision', true),
+        'access' => get_user_meta($id, '_kura_fixture_access', true),
+        'reactivated_at_revision' => (int) get_user_meta($id, '_kura_fixture_reactivated', true)];
+}
+function fixture_settled($order): bool {
+    return $order->get_meta('_kura_fixture_settlement') === 'verified';
+}
+update_user_meta(1, '_kura_fixture_revision', 1);
+update_user_meta(1, '_kura_fixture_access', 'active');
+$paid = wc_get_order($retry);
+$paid->set_customer_id(1);
+$paid->set_date_paid(time());
+$paid->update_meta_data('_kura_fixture_settlement', 'verified');
+$paid->set_status('processing');
+$paid->save();
+remove_all_filters('pre_http_request');
+$event_id = queue_event('order.changed', $retry);
+check(is_string($event_id), 'event persisted');
+global $wpdb;
+$raw = $wpdb->get_var($wpdb->prepare('SELECT body FROM ' . event_table() . ' WHERE event_id=%s', $event_id));
+$attempts = [];
+add_filter('pre_http_request', static function ($response, $args, $url) use (&$attempts) {
+    $attempts[] = $args['body'];
+    check(hash_equals(hash_hmac('sha256', 'event.' . $args['headers']['X-Kura-Time'] . '.' . $args['body'], KURA_EVENT_KEY), $args['headers']['X-Kura-Signature']), 'event signature');
+    $event = json_decode($args['body'], true);
+    $ack = ['event_id' => $event['event_id'], 'payload_hash' => hash('sha256', $args['body']), 'status' => 'received'];
+    if (count($attempts) === 1) $ack['payload_hash'] = str_repeat('0', 64);
+    return ['response' => ['code' => 202], 'body' => wp_json_encode($ack)];
+}, 10, 3);
+deliver_event($event_id);
+check($wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $event_id)) === 'pending', 'bad acknowledgement retries');
+$wpdb->update(event_table(), ['next_attempt' => 0], ['event_id' => $event_id]);
+deliver_event($event_id);
+check($attempts === [$raw, $raw] && $wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $event_id)) === 'accepted', 'stable retry accepted');
+$event = json_decode($raw, true);
+$snapshot = canonical_snapshot($event);
+check($snapshot['settled'] && $snapshot['paid'] && $snapshot['account']['security_revision'] === 1
+    && $snapshot['lines'][0]['scope_ids'] === $bundle, 'canonical fixture snapshot');
+do_action('rest_api_init');
+$request = new \WP_REST_Request('POST', '/kura/v1/snapshot');
+$request->set_body($raw);
+$time = (string) time();
+$request->set_header('x-kura-time', $time);
+$request->set_header('x-kura-signature', hash_hmac('sha256', 'snapshot.' . $time . '.' . $raw, KURA_SNAPSHOT_KEY));
+$result = rest_do_request($request);
+check($result->get_status() === 200 && $result->get_data() === $snapshot, 'signed snapshot route');
+$request->set_header('x-kura-signature', str_repeat('0', 64));
+check(rest_do_request($request)->get_status() >= 400, 'bad snapshot signature');
+if ($bridge) {
+    echo 'BRIDGE ' . wp_json_encode(['product' => $id, 'scopes' => $bundle]) . "\n";
+    check(trim(fgets(STDIN)) === 'ready', 'Kura fixture ready');
+    remove_all_filters('pre_http_request');
+    add_filter('pre_http_request', static function ($response, $args, $url) {
+        if ($url !== KURA_API_ORIGIN . '/v1/integrations/woocommerce/events') return new \WP_Error('offline');
+        echo 'BRIDGE ' . wp_json_encode(['body' => $args['body'], 'headers' => $args['headers']]) . "\n";
+        return ['response' => ['code' => 202], 'body' => trim(fgets(STDIN))];
+    }, 10, 3);
+    $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+    $paid->update_status('completed');
+    bridge_delivery($before, $request, 'order.changed');
+}
+
+function bridge_delivery(array $before, $request, string $type): void {
+    global $wpdb;
+    $added = array_diff($wpdb->get_col('SELECT event_id FROM ' . event_table()), $before);
+    $added = array_filter($added, static function ($id) use ($wpdb, $type) {
+        $raw = $wpdb->get_var($wpdb->prepare('SELECT body FROM ' . event_table() . ' WHERE event_id=%s', $id));
+        return json_decode($raw, true)['type'] === $type;
+    });
+    check(count($added) === 1, 'one automatic ' . $type . ' event, observed ' . count($added));
+    $delivery = reset($added);
+    $action = as_get_scheduled_actions(['hook' => 'kura_deliver_event', 'args' => [$delivery], 'status' => 'pending']);
+    check(count($action) === 1, 'one scheduled delivery');
+    reset($action)->execute();
+    check($wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $delivery)) === 'accepted', 'Phoenix acknowledged');
+    $read = json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR);
+    $request->set_body($read['body']);
+    $request->set_header('x-kura-time', $read['time']);
+    $request->set_header('x-kura-signature', $read['signature']);
+    $response = rest_do_request($request);
+    check($response->get_status() === 200, 'canonical read from Kura');
+    echo 'BRIDGE ' . wp_json_encode($response->get_data()) . "\n";
+}
+
+// The test authority advances monotonically and records explicit reactivation.
+function fixture_change_account(int $id, string $access): void {
+    $revision = (int) get_user_meta($id, '_kura_fixture_revision', true) + 1;
+    update_user_meta($id, '_kura_fixture_revision', $revision);
+    update_user_meta($id, '_kura_fixture_access', $access);
+    if ($access === 'active') update_user_meta($id, '_kura_fixture_reactivated', $revision);
+    notify_account($id);
+}
+$before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+fixture_change_account(1, 'disabled');
+if ($bridge) bridge_delivery($before, $request, 'account.changed');
+check(snapshot_account(1)['security_revision'] === 2 && snapshot_account(1)['access'] === 'disabled', 'fixture disable revision');
+fixture_change_account(1, 'active');
+check(snapshot_account(1)['security_revision'] === 3 && snapshot_account(1)['reactivated_at_revision'] === 3, 'fixture explicit reactivation revision');
+$before = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+notify_order($retry);
+$after_first = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+notify_order($retry);
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $after_first && $after_first >= $before, 'unchanged order does not bypass retry budget');
+$failed_id = queue_event('order.changed', $retry);
+$wpdb->update(event_table(), ['attempts' => 5, 'next_attempt' => 0], ['event_id' => $failed_id]);
+remove_all_filters('pre_http_request');
+add_filter('pre_http_request', static fn () => new \WP_Error('offline'));
+deliver_event($failed_id);
+check($wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $failed_id)) === 'exhausted', 'bounded delivery exhaustion');
+echo "WooCommerce event checks passed.\n";
+$lost_id = queue_event('order.changed', $retry);
+$wpdb->update(event_table(), ['next_attempt' => 0], ['event_id' => $lost_id]);
+as_unschedule_all_actions('kura_deliver_event', [$lost_id], 'kura');
+repair_events();
+check((bool) as_has_scheduled_action('kura_deliver_event', [$lost_id], 'kura'), 'repair schedules missed delivery');
+$last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+repair_events();
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last, 'repair does not recreate unchanged events');
+echo "WooCommerce repair checks passed.\n";
+
+// This fixture owns the revision independently of the notification hook.
+add_action('wp_set_password', static function ($ignored, $id) {
+    if (get_user_meta($id, '_kura_reader', true) === KURA_SITE) {
+        update_user_meta($id, '_kura_fixture_revision', 1 + (int) get_user_meta($id, '_kura_fixture_revision', true));
+    }
+}, 5, 2);
+wp_set_password(wp_generate_password(32), 1);
+check(snapshot_account(1)['security_revision'] === 4, 'credential change advances authority');
+$last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+update_user_meta(1, '_kura_fixture_revision', 5);
+repair_events();
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'repair notices missed credential change');
+repair_events();
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'duplicate account repair is idempotent');
+echo "WooCommerce credential recovery passed.\n";

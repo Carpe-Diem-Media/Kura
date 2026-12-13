@@ -19,7 +19,7 @@ for attempt in {1..60}; do
 done
 if [[ ${1:-} == woo ]]; then
   test -f "${KURA_WOO_DIR:?Set KURA_WOO_DIR to the extracted WooCommerce 11.3.1 directory}/woocommerce.php"
-  docker run --rm --network "container:$db" -v "$PWD:/proof:ro" -w /usr/src/wordpress \
+  docker run --rm -i -e KURA_BRIDGE --network "container:$db" -v "$PWD:/proof:ro" -w /usr/src/wordpress \
     -v "$KURA_WOO_DIR:/usr/src/wordpress/wp-content/plugins/woocommerce:ro" \
     wordpress:7.2-php8.5-apache bash -ec "php /proof/tests/woo.php install && php /proof/tests/woo.php test"
   exit

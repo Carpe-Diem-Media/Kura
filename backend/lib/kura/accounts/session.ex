@@ -29,7 +29,7 @@ defmodule Kura.Accounts.Session do
     end)
   end
 
-  defp resolve(nil, actor), do: Ash.create(User, %{}, action: :register_verified, actor: actor)
+  defp resolve(nil, actor), do: Kura.Integrations.Apply.register(actor)
   defp resolve(user, _), do: {:ok, user}
 
   def authenticate(token) do

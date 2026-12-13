@@ -1,11 +1,12 @@
 defmodule KuraWeb.HealthControllerTest do
   use KuraWeb.ConnCase
 
-  test "only health, identity, staff mapping and protected reader endpoints are routed", %{
+  test "only health, identity, integration, staff and reader endpoints are routed", %{
     conn: conn
   } do
     assert Enum.map(Phoenix.Router.routes(KuraWeb.Router), &{&1.verb, &1.path}) ==
              [
+               post: "/v1/integrations/woocommerce/events",
                post: "/v1/staff/offer",
                post: "/v1/auth/start",
                post: "/v1/auth/exchange",

@@ -20,7 +20,7 @@ defmodule Kura.Accounts.User do
   postgres do
     table "users"
     repo Kura.Repo
-    migration_types wp_user_id: :bigint
+    migration_types wp_user_id: :bigint, last_security_revision: :bigint
 
     check_constraints do
       check_constraint :wp_user_id, "positive_wp_user_id", check: "wp_user_id > 0"
@@ -59,9 +59,13 @@ defmodule Kura.Accounts.User do
     end
 
     create :register_verified do
-      accept [:email, :display_name]
+      accept [:email, :display_name, :last_security_revision]
       change set_attribute(:source_site, actor(:source_site))
       change set_attribute(:wp_user_id, actor(:wp_user_id))
+    end
+
+    update :sync_profile do
+      accept [:email, :display_name, :last_security_revision]
     end
 
     for action <- [:disable, :credential_reset] do
@@ -112,7 +116,7 @@ defmodule Kura.Accounts.User do
       authorize_if Kura.Accounts.VerifiedEvent
     end
 
-    policy action([:disable, :reactivate, :credential_reset]) do
+    policy action([:disable, :reactivate, :credential_reset, :sync_profile]) do
       forbid_unless Kura.Accounts.VerifiedEvent
       authorize_if expr(wp_user_id == ^actor(:wp_user_id) and source_site == ^actor(:source_site))
     end
@@ -129,6 +133,12 @@ defmodule Kura.Accounts.User do
     attribute :email, :ci_string, sensitive?: true
     attribute :display_name, :string, sensitive?: true
     attribute :security_changed_at, :utc_datetime_usec
+
+    attribute :last_security_revision, :integer,
+      allow_nil?: false,
+      default: 0,
+      constraints: [min: 0, max: 9_223_372_036_854_775_807]
+
     attribute :disabled_at, :utc_datetime_usec
     timestamps()
   end
