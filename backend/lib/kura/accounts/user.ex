@@ -118,6 +118,10 @@ defmodule Kura.Accounts.User do
     timestamps()
   end
 
+  relationships do
+    has_many :entitlements, Kura.Library.Entitlement
+  end
+
   identities do
     identity :wordpress_identity, [:source_site, :wp_user_id]
   end
