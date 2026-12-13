@@ -10,7 +10,9 @@ namespace Kura\Connect;
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/offers.php';
 require_once __DIR__ . '/purchases.php';
+require_once __DIR__ . '/refunds.php';
 require_once __DIR__ . '/events.php';
+require_once __DIR__ . '/admin.php';
 
 add_action('before_woocommerce_init', static function () {
     if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {

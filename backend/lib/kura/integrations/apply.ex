@@ -2,7 +2,7 @@ defmodule Kura.Integrations.Apply do
   @moduledoc false
   require Ash.Query
   alias Kura.Accounts.{User, VerifiedEvent}
-  alias Kura.Integrations.{IntegrationEvent, MappingRevision, Snapshot}
+  alias Kura.Integrations.{IntegrationEvent, MappingRevision, Refunds, Snapshot}
   alias Kura.Library.{Actor, Entitlement}
   alias Kura.Repo
 
@@ -16,28 +16,92 @@ defmodule Kura.Integrations.Apply do
   end
 
   def run(%{event_type: "order.changed"} = event, sync, snapshot) do
-    with {:ok, account} <- account(snapshot["account"], snapshot["wp_user_id"]),
-         true <- positive?(snapshot["wp_user_id"]),
-         true <- account["access"] == "active",
-         {:ok, lines} <- lines(event.source_site, snapshot),
+    with {:ok, account, lines, hash} <- evidence(event, snapshot),
          true <-
-           snapshot["status"] in ["processing", "completed"] and
-             snapshot["paid"] == true and snapshot["settled"] == true and
-             snapshot["refunded"] == false and Enum.any?(lines, &(&1["state"] == "reader")),
-         hash <- snapshot_hash(snapshot["wp_user_id"], lines),
-         true <- is_nil(sync.last_snapshot_hash) or sync.last_snapshot_hash == hash,
-         {:ok, user} <- sync_reader(event.source_site, account, false),
-         :ok <- apply_grants(event, user, lines) do
-      Ash.update!(sync, %{last_snapshot_hash: hash, last_synced_at: DateTime.utc_now()},
-        action: :record_applied,
-        authorize?: false
-      )
+           is_nil(sync.last_snapshot_hash) or
+             (sync.corrected_hash || sync.last_snapshot_hash) == hash,
+         {:ok, refunded, review} <- Refunds.classify(snapshot, lines),
+         existing = grants(event),
+         true <- matching_sources?(existing, lines) do
+      reader_lines = Enum.filter(lines, &(&1["state"] == "reader"))
+      reversed = for line <- reader_lines, line["id"] in refunded, do: line["id"]
+      withheld = Enum.uniq(sync.withheld_items ++ reversed)
+      unresolved = sync.withheld_items -- refunded
+      remaining = Enum.reject(reader_lines, &(&1["id"] in withheld))
 
-      :ok
+      for grant <- existing, grant.wp_order_item_id in refunded, grant.status == :active do
+        Ash.update!(grant, %{reason: "verified refund", correlation_ref: event.id},
+          action: :revoke,
+          actor: actor(event, :revoke)
+        )
+      end
+
+      result =
+        cond do
+          review ->
+            {:review, :refund_review}
+
+          remaining == [] ->
+            :ok
+
+          refunded != [] and
+              Enum.all?(remaining, fn line ->
+                Enum.all?(line["scope_ids"], &find_grant(existing, line, &1))
+              end) ->
+            :ok
+
+          not eligible?(snapshot, account) ->
+            {:error, :invalid_snapshot}
+
+          true ->
+            with {:ok, user} <- sync_reader(event.source_site, account, false) do
+              apply_grants(event, user, remaining, existing)
+            end
+        end
+
+      # Enrollment cannot veto a confirmed reversal. Persist the exception
+      # alongside the reversal so support can recover any outstanding delivery.
+      result =
+        case result do
+          :ok when unresolved != [] -> {:review, :refund_review}
+          {:error, code} when refunded != [] -> {:review, code}
+          other -> other
+        end
+
+      if result == :ok or match?({:review, _}, result) do
+        Ash.update!(
+          sync,
+          %{
+            last_snapshot_hash: sync.last_snapshot_hash || hash,
+            withheld_items: withheld,
+            last_synced_at: DateTime.utc_now()
+          },
+          action: :record_applied,
+          authorize?: false
+        )
+      end
+
+      result
+    else
+      false -> {:error, :ownership_or_line_conflict}
+      error -> error
+    end
+  end
+
+  def evidence(event, snapshot) do
+    with {:ok, account} <- account(snapshot["account"], snapshot["wp_user_id"]),
+         {:ok, lines} <- lines(event.source_site, snapshot),
+         true <- Enum.any?(lines, &(&1["state"] == "reader")) do
+      {:ok, account, lines, snapshot_hash(snapshot["wp_user_id"], lines)}
     else
       false -> {:error, :invalid_snapshot}
-      {kind, _} = result when kind in [:retry, :error] -> result
+      error -> error
     end
+  end
+
+  def eligible?(snapshot, account) do
+    account["access"] == "active" and snapshot["status"] in ["processing", "completed"] and
+      snapshot["paid"] == true and snapshot["settled"] == true
   end
 
   defp account(
@@ -226,7 +290,7 @@ defmodule Kura.Integrations.Apply do
 
   defp valid_line?(_, _), do: false
 
-  defp snapshot_hash(owner, lines) do
+  def snapshot_hash(owner, lines) do
     evidence =
       Enum.map(lines, fn line ->
         {line["id"], line["product"], line["variation"], line["quantity"], line["state"],
@@ -237,7 +301,7 @@ defmodule Kura.Integrations.Apply do
     |> Base.encode16(case: :lower)
   end
 
-  defp apply_grants(event, user, lines) do
+  def grants(event) do
     query =
       Ash.Query.filter(
         Entitlement,
@@ -245,23 +309,27 @@ defmodule Kura.Integrations.Apply do
           wp_order_id == ^event.wp_order_id
       )
 
-    existing = Ash.read!(query, authorize?: false)
-    expected = for line <- lines, scope <- line["scope_ids"], do: {line["id"], scope}
+    Ash.read!(query, authorize?: false)
+  end
 
-    if Enum.any?(
-         existing,
-         &(&1.user_id != user.id or {&1.wp_order_item_id, &1.scope_id} not in expected)
-       ) do
+  def matching_sources?(grants, lines) do
+    expected =
+      for line <- lines, scope <- line["scope_ids"], into: MapSet.new(), do: {line["id"], scope}
+
+    Enum.all?(grants, &MapSet.member?(expected, {&1.wp_order_item_id, &1.scope_id}))
+  end
+
+  defp find_grant(existing, line, scope) do
+    Enum.find(existing, &(&1.wp_order_item_id == line["id"] and &1.scope_id == scope))
+  end
+
+  defp apply_grants(event, user, lines, existing) do
+    if Enum.any?(existing, &(&1.user_id != user.id)) do
       {:error, :ownership_or_line_conflict}
     else
-      Enum.each(lines, fn line ->
-        Enum.each(line["scope_ids"], fn scope ->
-          grant =
-            Enum.find(existing, &(&1.wp_order_item_id == line["id"] and &1.scope_id == scope))
-
-          apply_grant(event, user, line, scope, grant)
-        end)
-      end)
+      for line <- lines, scope <- line["scope_ids"] do
+        apply_grant(event, user, line, scope, find_grant(existing, line, scope))
+      end
 
       :ok
     end

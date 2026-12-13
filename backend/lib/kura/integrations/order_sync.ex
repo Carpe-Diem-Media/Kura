@@ -26,7 +26,7 @@ defmodule Kura.Integrations.OrderSync do
     end
 
     update :record_applied do
-      accept [:last_snapshot_hash, :last_synced_at]
+      accept [:last_snapshot_hash, :last_synced_at, :corrected_hash, :withheld_items]
     end
   end
 
@@ -41,6 +41,8 @@ defmodule Kura.Integrations.OrderSync do
     attribute :source_site, :string, allow_nil?: false
     attribute :wp_order_id, :integer, allow_nil?: false
     attribute :last_snapshot_hash, :string
+    attribute :corrected_hash, :string
+    attribute :withheld_items, {:array, :integer}, allow_nil?: false, default: []
     attribute :last_synced_at, :utc_datetime_usec
     timestamps()
   end

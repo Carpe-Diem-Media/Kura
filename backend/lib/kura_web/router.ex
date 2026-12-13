@@ -37,6 +37,7 @@ defmodule KuraWeb.Router do
   scope "/v1/staff", KuraWeb do
     pipe_through [:private, :api]
     post "/offer", MappingController, :command
+    post "/integration", IntegrationAdminController, :command
   end
 
   scope "/v1/auth", KuraWeb do

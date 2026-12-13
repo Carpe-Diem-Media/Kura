@@ -70,7 +70,9 @@ defmodule Kura.ReceiptTest do
     raw = body()
     {:ok, event} = Receipts.receive_event(raw)
     actor = %Actor{kind: :operator, ref: "support", action: :replay, source_site: "fixture"}
-    assert {:error, :denied} = Receipts.replay(event.id, actor)
+
+    assert {:error, :denied} =
+             Receipts.replay(event.id, actor, "verified repair", Ecto.UUID.generate())
 
     for n <- 1..6 do
       assert %{failure: failures, success: successes} =
@@ -89,8 +91,18 @@ defmodule Kura.ReceiptTest do
     assert [] == Repo.query!("select id from order_syncs").rows
     assert json_response(request(raw), 202)["status"] == "exhausted"
     assert :ok = Worker.repair()
-    assert {:error, :denied} = Receipts.replay(event.id, %{actor | kind: :integration})
-    assert {:ok, replay} = Receipts.replay(event.id, actor)
+
+    assert {:error, :denied} =
+             Receipts.replay(
+               event.id,
+               %{actor | kind: :integration},
+               "repair",
+               Ecto.UUID.generate()
+             )
+
+    assert {:ok, replay} =
+             Receipts.replay(event.id, actor, "verified repair", Ecto.UUID.generate())
+
     assert replay.replay_of_id == event.id and replay.external_event_id != event.external_event_id
     assert read(event.id).status == :exhausted
   end
@@ -141,6 +153,29 @@ defmodule Kura.ReceiptTest do
         assert read(event.id).job_id == job.id
       end
     end
+  end
+
+  test "bounded order scans resume without multiplying pending jobs or replaying terminal failures" do
+    Repo.query!("""
+    INSERT INTO order_syncs (source_site, wp_order_id, last_synced_at)
+      SELECT 'fixture', n, now() - interval '2 days' FROM generate_series(1,22) AS n
+    """)
+
+    {:ok, terminal} = Receipts.receive_event(body(22))
+
+    Ash.update!(terminal, %{attempt_count: 1, last_error_code: "refund_review"},
+      action: :reject,
+      authorize?: false
+    )
+
+    assert :ok = Worker.repair()
+    assert 21 == Ash.count!(IntegrationEvent, authorize?: false)
+    assert :ok = Worker.repair()
+    assert :ok = Worker.repair()
+    events = Ash.read!(IntegrationEvent, authorize?: false)
+    assert Enum.sort(Enum.map(events, & &1.wp_order_id)) == Enum.to_list(1..22)
+    assert read(terminal.id).status == :rejected
+    assert length(Repo.all(Oban.Job)) == 22
   end
 
   test "receipt and scheduled job participate in the same rollback" do

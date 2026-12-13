@@ -31,6 +31,7 @@ $config = $bridge ? json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR) : []
 define('KURA_EVENT_KEY', $config['event_key'] ?? bin2hex(random_bytes(32)));
 define('KURA_SNAPSHOT_KEY', $config['snapshot_key'] ?? bin2hex(random_bytes(32)));
 define('KURA_MAPPING_KEY', bin2hex(random_bytes(32)));
+define('KURA_OPERATOR_KEY', bin2hex(random_bytes(32)));
 define('KURA_API_ORIGIN', 'https://kura.invalid');
 $table_prefix = 'proof_';
 require ABSPATH . 'wp-settings.php';
@@ -311,7 +312,21 @@ function fixture_change_account(int $id, string $access): void {
 }
 $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
 fixture_change_account(1, 'disabled');
-if ($bridge) bridge_delivery($before, $request, 'account.changed');
+if ($bridge) {
+    bridge_delivery($before, $request, 'account.changed');
+    // Create only a synthetic HPOS refund. No gateway request is made.
+    check((float) $paid->get_total() > 0, 'synthetic order has positive total');
+    $refund = new \WC_Order_Refund();
+    $refund->set_parent_id($retry);
+    $refund->set_currency($paid->get_currency());
+    $refund->set_amount($paid->get_total());
+    $refund->set_total(wc_format_refund_total($paid->get_total()));
+    $refund->set_refunded_payment(true);
+    $refund->save();
+    $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+    $paid->update_status('refunded');
+    bridge_delivery($before, $request, 'order.changed');
+}
 check(snapshot_account(1)['security_revision'] === 2 && snapshot_account(1)['access'] === 'disabled', 'fixture disable revision');
 fixture_change_account(1, 'active');
 check(snapshot_account(1)['security_revision'] === 3 && snapshot_account(1)['reactivated_at_revision'] === 3, 'fixture explicit reactivation revision');
@@ -352,3 +367,92 @@ check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 
 repair_events();
 check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'duplicate account repair is idempotent');
 echo "WooCommerce credential recovery passed.\n";
+
+// Model a missed purchase hook on a captured order. Repair must discover it
+// without reinterpreting the now-withdrawn offer.
+delete_option('kura_order_marker_' . $retry);
+$last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+repair_events();
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1
+    && get_option('kura_order_marker_' . $retry), 'scan discovers missing order notification');
+
+// Synthetic CRUD records exercise precise attribution and source marker changes.
+$proof_order = wc_create_order(['customer_id' => 1]);
+$proof_order->add_product($simple, 2);
+$proof_order->calculate_totals();
+$proof_order->save();
+$proof_line = first_item($proof_order->get_id());
+$proof_refund = new \WC_Order_Refund();
+$proof_refund->set_parent_id($proof_order->get_id());
+$proof_refund->set_currency($proof_order->get_currency());
+$proof_refund->set_amount('10');
+$refund_line = new \WC_Order_Item_Product($proof_line);
+$refund_line->set_id(0);
+$refund_line->add_meta_data('_refunded_item_id', $proof_line->get_id(), true);
+$refund_line->set_quantity(-1);
+$refund_line->set_total('-10');
+$proof_refund->add_item($refund_line);
+$proof_refund->save();
+$evidence = refund_evidence(wc_get_order($proof_order->get_id()));
+check($evidence['count'] === 1 && $evidence['items'][0]['line_count'] === 1
+    && $evidence['items'][0]['refunded_payment'] === false
+    && $evidence['items'][0]['lines'][0]['order_item_id'] === $proof_line->get_id()
+    && $evidence['items'][0]['lines'][0]['quantity'] === -1, 'native partial refund evidence');
+$proof_refund->set_refunded_payment(true);
+$proof_refund->save();
+$confirmed = refund_evidence(wc_get_order($proof_order->get_id()));
+check($confirmed['items'][0]['refunded_payment'] === true, 'native gateway confirmation evidence');
+check($confirmed['order_total'] === (string) $proof_order->get_total(), 'exact order amount');
+$refund_line->set_quantity(0);
+$refund_line->save();
+$adjusted = refund_evidence(wc_get_order($proof_order->get_id()));
+check($adjusted['items'][0]['lines'][0]['quantity'] === 0
+    && $adjusted['items'][0]['lines'][0]['total'] === (string) $refund_line->get_total('edit'),
+    'HPOS retains the monetary adjustment without returning a unit');
+echo "WooCommerce refund evidence passed.\n";
+
+// Same refund amount with different attribution must schedule a fresh change.
+$tracked = wc_get_order($retry);
+$tracked_refund = new \WC_Order_Refund();
+$tracked_refund->set_parent_id($retry);
+$tracked_refund->set_currency($tracked->get_currency());
+$tracked_refund->set_amount('1');
+$tracked_item = new \WC_Order_Item_Product(first_item($retry));
+$tracked_item->set_id(0);
+$tracked_item->add_meta_data('_refunded_item_id', first_item($retry)->get_id(), true);
+$tracked_item->set_quantity(-1);
+$tracked_item->set_total('-1');
+$tracked_refund->add_item($tracked_item);
+$tracked_refund->save();
+notify_order($retry);
+$old_marker = get_option('kura_order_marker_' . $retry);
+$changed_items = $tracked_refund->get_items('line_item');
+$changed = reset($changed_items);
+$changed->update_meta_data('_refunded_item_id', 999999);
+$changed->save();
+update_option('kura_repair_page', 1, false);
+repair_events();
+check(get_option('kura_order_marker_' . $retry) !== $old_marker, 'repair detects same amount changed attribution');
+$changed->update_meta_data('_refunded_item_id', '1e3');
+$changed->save();
+$bad = refund_evidence(wc_get_order($retry));
+$entry = end($bad['items']);
+check($entry['lines'][0]['order_item_id'] === null, 'noncanonical attribution is unknown');
+$changed->update_meta_data('_refunded_item_id', first_item($retry)->get_id());
+$changed->add_meta_data('_refunded_item_id', first_item($retry)->get_id());
+$changed->save();
+$bad = refund_evidence(wc_get_order($retry));
+$entry = end($bad['items']);
+check($entry['lines'][0]['order_item_id'] === null, 'duplicate attribution is unknown');
+echo "WooCommerce refund marker passed.\n";
+require __DIR__ . '/admin.php';
+
+// A tracked order with missing sold evidence must still surface for review.
+$missing = first_item($retry);
+$missing->delete_meta_data(SOLD);
+$missing->save_meta_data();
+$previous = get_option('kura_order_marker_' . $retry);
+repair_events();
+check(get_option('kura_order_marker_' . $retry) !== $previous && canonical_snapshot($event) === null,
+    'lost sold evidence is visible and cannot authorize a change');
+echo "WooCommerce order reconciliation passed.\n";

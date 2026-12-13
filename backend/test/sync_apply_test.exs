@@ -1,7 +1,7 @@
 defmodule Kura.SyncApplyTest do
   use Kura.DataCase
   alias Kura.Accounts.{Session, User, VerifiedEvent}
-  alias Kura.Integrations.{IntegrationEvent, MappingRevision, Receipts, Worker}
+  alias Kura.Integrations.{Corrections, IntegrationEvent, MappingRevision, Receipts, Worker}
   alias Kura.Library.{Actor, Entitlement, Publication, PublicationFile, PublicationScope}
 
   defp actor(action, kind \\ :operator),
@@ -50,6 +50,13 @@ defmodule Kura.SyncApplyTest do
       "paid" => true,
       "settled" => true,
       "refunded" => false,
+      "refunds" => %{
+        "complete" => true,
+        "currency" => "USD",
+        "order_total" => "20.00",
+        "count" => 0,
+        "items" => []
+      },
       "line_count" => 1,
       "lines" => [
         %{
@@ -114,6 +121,510 @@ defmodule Kura.SyncApplyTest do
     )
 
     scope.id
+  end
+
+  defp refund(data, quantity \\ -1) do
+    data
+    |> Map.put("refunded", true)
+    |> Map.put("refunds", %{
+      "complete" => true,
+      "currency" => "USD",
+      "order_total" => "20.00",
+      "count" => 1,
+      "items" => [
+        %{
+          "id" => 1,
+          "parent_id" => 42,
+          "amount" => "20.00",
+          "currency" => "USD",
+          "refunded_payment" => true,
+          "line_count" => 1,
+          "lines" => [
+            %{
+              "id" => 100,
+              "type" => "line_item",
+              "order_item_id" => 30,
+              "quantity" => quantity,
+              "total" => "-20.00",
+              "tax" => "0"
+            }
+          ]
+        }
+      ]
+    })
+  end
+
+  defp stub_order(data) do
+    Req.Test.stub(Kura.Integrations.Snapshot, fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      Req.Test.json(conn, Map.merge(Jason.decode!(body), data))
+    end)
+  end
+
+  test "verified line refund revokes only its purchase and explicit restore is audited" do
+    id = scope()
+    assert event("order.changed", 42, order(id)).status == :applied
+    assert event("order.changed", 43, order(id)).status == :applied
+    [first] = Enum.filter(Ash.read!(Entitlement, authorize?: false), &(&1.wp_order_id == 42))
+    [user] = Ash.read!(User, authorize?: false)
+    [file] = Ash.read!(PublicationFile, authorize?: false)
+    assert {:ok, _} = Kura.Library.Reader.download(user, file.id)
+
+    assert event("order.changed", 42, refund(order(id))).status == :applied
+    assert %{status: :revoked} = Ash.get!(Entitlement, first.id, authorize?: false)
+    assert {:ok, %{publications: [_]}} = Kura.Library.Reader.snapshot(user)
+    assert {:ok, _} = Kura.Library.Reader.download(user, file.id)
+
+    audit_before = Ash.read!(Kura.Library.EntitlementChange, authorize?: false)
+    assert event("order.changed", 42, refund(order(id))).status == :applied
+
+    assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) ==
+             length(audit_before)
+
+    assert %{status: :rejected, last_error_code: "refund_review"} =
+             event("order.changed", 42, order(id))
+
+    assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) ==
+             length(audit_before)
+
+    assert Ash.get!(Entitlement, first.id, authorize?: false).status == :revoked
+
+    stub_order(order(id))
+    correlation = Ecto.UUID.generate()
+
+    assert :ok =
+             Corrections.run(
+               "fixture",
+               42,
+               :restore,
+               "operator",
+               "verified correction",
+               correlation,
+               30
+             )
+
+    assert Ash.get!(Entitlement, first.id, authorize?: false).status == :active
+
+    assert Enum.any?(Ash.read!(Kura.Library.EntitlementChange, authorize?: false), fn change ->
+             change.entitlement_id == first.id and change.kind == :restore and
+               change.actor_kind == :operator and change.correlation_ref == correlation
+           end)
+  end
+
+  test "a line refund leaves other reader and physical lines unchanged" do
+    id = scope()
+    reader = order(id)["lines"] |> hd() |> Map.put("id", 31)
+
+    physical = %{
+      "id" => 32,
+      "product" => 21,
+      "variation" => 0,
+      "quantity" => 1,
+      "state" => "non_reader",
+      "revision" => nil,
+      "scope_ids" => []
+    }
+
+    mixed =
+      order(id) |> Map.put("line_count", 3) |> Map.update!("lines", &(&1 ++ [reader, physical]))
+
+    mixed = put_in(mixed, ["refunds", "order_total"], "50.00")
+    assert event("order.changed", 42, mixed).status == :applied
+    returned = refund(mixed) |> put_in(["refunds", "order_total"], "50.00")
+    assert event("order.changed", 42, returned).status == :applied
+    grants = Ash.read!(Entitlement, authorize?: false)
+    assert Enum.find(grants, &(&1.wp_order_item_id == 30)).status == :revoked
+    assert Enum.find(grants, &(&1.wp_order_item_id == 31)).status == :active
+    assert length(grants) == 2
+    [user] = Ash.read!(User, authorize?: false)
+    [file] = Ash.read!(PublicationFile, authorize?: false)
+    assert {:ok, _} = Kura.Library.Reader.download(user, file.id)
+  end
+
+  test "cumulative complete quantity refunds revoke only after the full quantity is returned" do
+    id = scope()
+    purchased = put_in(order(id), ["lines", Access.at(0), "quantity"], 2)
+    assert event("order.changed", 42, purchased).status == :applied
+
+    partial =
+      refund(purchased)
+      |> put_in(["refunds", "items", Access.at(0), "amount"], "10.00")
+      |> put_in(["refunds", "items", Access.at(0), "lines", Access.at(0), "total"], "-10.00")
+
+    assert %{status: :rejected, last_error_code: "refund_review"} =
+             event("order.changed", 42, partial)
+
+    assert [%{status: :active}] = Ash.read!(Entitlement, authorize?: false)
+
+    second =
+      partial["refunds"]["items"]
+      |> hd()
+      |> Map.put("id", 2)
+      |> put_in(["lines", Access.at(0), "id"], 101)
+
+    complete =
+      partial
+      |> put_in(["refunds", "count"], 2)
+      |> put_in(["refunds", "items"], partial["refunds"]["items"] ++ [second])
+
+    assert event("order.changed", 42, complete).status == :applied
+    assert [%{status: :revoked}] = Ash.read!(Entitlement, authorize?: false)
+  end
+
+  defp pair(id) do
+    [first] = order(id)["lines"]
+
+    order(id)
+    |> Map.put("line_count", 2)
+    |> Map.put("lines", [first, Map.put(first, "id", 31)])
+    |> put_in(["refunds", "order_total"], "40.00")
+  end
+
+  defp adjusted(data, amount) do
+    base = refund(data)
+    [entry] = hd(base["refunds"]["items"])["lines"]
+
+    adjustment = %{
+      entry
+      | "id" => 101,
+        "order_item_id" => 31,
+        "quantity" => 0,
+        "total" => "-#{amount}"
+    }
+
+    base
+    |> put_in(["refunds", "order_total"], "40.00")
+    |> put_in(["refunds", "items", Access.at(0), "amount"], Integer.to_string(20 + amount))
+    |> put_in(["refunds", "items", Access.at(0), "line_count"], 2)
+    |> put_in(["refunds", "items", Access.at(0), "lines"], [entry, adjustment])
+  end
+
+  test "monetary adjustments preserve uncertain rights alongside a full line reversal" do
+    id = scope()
+    data = pair(id)
+    event("order.changed", 42, data)
+    event("order.changed", 43, order(id))
+
+    assert %{status: :rejected, last_error_code: "refund_review"} =
+             event("order.changed", 42, adjusted(data, 5))
+
+    assert %{{42, 30} => :revoked, {42, 31} => :active, {43, 30} => :active} ==
+             Map.new(
+               Ash.read!(Entitlement, authorize?: false),
+               &{{&1.wp_order_id, &1.wp_order_item_id}, &1.status}
+             )
+  end
+
+  test "full order evidence can include a monetary-only entry, but not an empty adjustment" do
+    data = pair(scope())
+    event("order.changed", 42, data)
+    assert event("order.changed", 42, adjusted(data, 0)).status == :rejected
+    assert Enum.all?(Ash.read!(Entitlement, authorize?: false), &(&1.status == :active))
+    full = adjusted(data, 20) |> Map.put("status", "refunded") |> Map.put("paid", false)
+    assert event("order.changed", 42, full).status == :applied
+    assert [%{status: :revoked}, %{status: :revoked}] = Ash.read!(Entitlement, authorize?: false)
+  end
+
+  defp restore(item, correlation) do
+    Corrections.run(
+      "fixture",
+      42,
+      :restore,
+      "wp:9",
+      "verified reversal correction",
+      correlation,
+      item
+    )
+  end
+
+  for mixed <- [false, true] do
+    test "release a withheld purchase through an audited receipt, existing grant #{mixed}" do
+      id = scope()
+      data = if unquote(mixed), do: pair(id), else: order(id)
+      returned = put_in(refund(data), ["refunds", "order_total"], data["refunds"]["order_total"])
+      assert event("order.changed", 42, returned).status == :applied
+      original = Ash.read!(Entitlement, authorize?: false)
+      assert length(original) == if(unquote(mixed), do: 1, else: 0)
+      assert {:error, _} = restore(30, Ecto.UUID.generate())
+      terminal = event("order.changed", 42, data)
+      assert terminal.status == :rejected
+      stub_order(data)
+      assert {:error, _} = restore(31, Ecto.UUID.generate())
+      correlation = Ecto.UUID.generate()
+      assert {:ok, receipt} = restore(30, correlation)
+      assert receipt.approved_by == "wp:9" and receipt.external_event_id == correlation
+      assert receipt.operator_reason == "Release withheld item 30: verified reversal correction"
+      assert {:error, _} = restore(30, correlation)
+
+      assert :ok =
+               Worker.perform(%Oban.Job{
+                 id: receipt.job_id,
+                 args: %{"event_id" => receipt.id},
+                 attempt: 1
+               })
+
+      assert Ash.get!(IntegrationEvent, receipt.id, authorize?: false).status == :applied
+      assert Ash.get!(IntegrationEvent, terminal.id, authorize?: false).status == :rejected
+      assert event("order.changed", 42, data).status == :applied
+      grants = Ash.read!(Entitlement, authorize?: false)
+      assert length(grants) == length(original) + 1
+
+      assert Enum.all?(original, fn old ->
+               Enum.any?(grants, &(&1.id == old.id and &1.status == :active))
+             end)
+
+      assert Enum.any?(grants, &(&1.source_ref == "order:42:item:30" and &1.status == :active))
+      changes = Ash.read!(Kura.Library.EntitlementChange, authorize?: false)
+      assert length(changes) == length(grants)
+      assert Enum.any?(changes, &(&1.kind == :grant and &1.correlation_ref == receipt.id))
+    end
+  end
+
+  test "a refund confirmed again before recovery runs reinstates the hold without granting" do
+    data = order(scope())
+    assert event("order.changed", 42, refund(data)).status == :applied
+    stub_order(data)
+    assert {:ok, receipt} = restore(30, Ecto.UUID.generate())
+    stub_order(refund(data))
+
+    assert :ok =
+             Worker.perform(%Oban.Job{
+               id: receipt.job_id,
+               args: %{"event_id" => receipt.id},
+               attempt: 1
+             })
+
+    assert [%{withheld_items: [30]}] = Ash.read!(Kura.Integrations.OrderSync, authorize?: false)
+    assert Ash.read!(Entitlement, authorize?: false) == []
+    stub_order(data)
+    assert {:error, _} = restore(30, receipt.external_event_id)
+  end
+
+  test "release one of two withheld lines while the other stays under review" do
+    data = pair(scope())
+    full = adjusted(data, 20) |> Map.put("status", "refunded")
+    assert event("order.changed", 42, full).status == :applied
+    stub_order(data)
+    assert {:ok, receipt} = restore(30, Ecto.UUID.generate())
+
+    assert :ok =
+             Worker.perform(%Oban.Job{
+               id: receipt.job_id,
+               args: %{"event_id" => receipt.id},
+               attempt: 1
+             })
+
+    assert [%{wp_order_item_id: 30, status: :active}] = Ash.read!(Entitlement, authorize?: false)
+    assert [%{withheld_items: [31]}] = Ash.read!(Kura.Integrations.OrderSync, authorize?: false)
+
+    assert %{status: :rejected, last_error_code: "refund_review"} =
+             Ash.get!(IntegrationEvent, receipt.id, authorize?: false)
+  end
+
+  test "targeted restoration preserves a separate operator block" do
+    data = pair(scope())
+    event("order.changed", 42, data)
+    [a, b] = Enum.sort_by(Ash.read!(Entitlement, authorize?: false), & &1.wp_order_item_id)
+
+    for grant <- [a, b] do
+      Ash.update!(grant, %{reason: "block", correlation_ref: Ecto.UUID.generate()},
+        action: :revoke,
+        actor: actor(:revoke)
+      )
+    end
+
+    stub_order(data)
+    assert {:error, _} = restore(nil, Ecto.UUID.generate())
+    assert :ok = restore(30, Ecto.UUID.generate())
+    assert Ash.get!(Entitlement, a.id, authorize?: false).status == :active
+
+    assert %{status: :revoked, operator_block: true} =
+             Ash.get!(Entitlement, b.id, authorize?: false)
+  end
+
+  test "a refund before delivery never grants the refunded line" do
+    id = scope()
+    assert event("order.changed", 42, refund(order(id))).status == :applied
+    assert Ash.read!(Entitlement, authorize?: false) == []
+    assert event("order.changed", 42, order(id)).status == :rejected
+    assert Ash.read!(Entitlement, authorize?: false) == []
+  end
+
+  test "verified full order refund revokes all grants even without refund line items" do
+    id = scope()
+    assert event("order.changed", 42, order(id)).status == :applied
+
+    full =
+      refund(order(id))
+      |> Map.put("status", "refunded")
+      |> Map.put("paid", false)
+      |> Map.put("settled", false)
+
+    full =
+      full
+      |> put_in(["refunds", "items", Access.at(0), "lines"], [])
+      |> put_in(["refunds", "items", Access.at(0), "line_count"], 0)
+
+    assert event("order.changed", 42, full).status == :applied
+    assert [%{status: :revoked}] = Ash.read!(Entitlement, authorize?: false)
+    [user] = Ash.read!(User, authorize?: false)
+    [file] = Ash.read!(PublicationFile, authorize?: false)
+    assert {:ok, %{publications: []}} = Kura.Library.Reader.snapshot(user)
+    assert {:error, :denied} = Kura.Library.Reader.download(user, file.id)
+  end
+
+  test "repair rediscovers a missed refund and leaves an unavailable order intact" do
+    id = scope()
+    for order <- [42, 43], do: assert(event("order.changed", order, order(id)).status == :applied)
+
+    Repo.query!(
+      "UPDATE order_syncs SET last_synced_at = now() - interval '2 days' WHERE source_site = 'fixture' AND wp_order_id IN (42,43)"
+    )
+
+    assert :ok = Worker.repair()
+
+    pending =
+      Enum.filter(Ash.read!(IntegrationEvent, authorize?: false), &(&1.status == :received))
+
+    assert length(pending) == 2
+
+    for receipt <- pending do
+      stub_order(
+        if receipt.wp_order_id == 42, do: refund(order(id)), else: %{"complete" => false}
+      )
+
+      result =
+        Worker.perform(%Oban.Job{
+          id: receipt.job_id,
+          args: %{"event_id" => receipt.id},
+          attempt: 1
+        })
+
+      if receipt.wp_order_id == 42,
+        do: assert(result == :ok),
+        else: assert(result == {:error, :snapshot_unavailable})
+    end
+
+    assert %{42 => :revoked, 43 => :active} ==
+             Map.new(Ash.read!(Entitlement, authorize?: false), &{&1.wp_order_id, &1.status})
+  end
+
+  test "a rolled-back refund retains the original grant, audit and order evidence" do
+    id = scope()
+    assert event("order.changed", 42, order(id)).status == :applied
+    [sync] = Ash.read!(Kura.Integrations.OrderSync, authorize?: false)
+
+    assert {:error, :abort} =
+             Repo.transaction(fn ->
+               assert event("order.changed", 42, refund(order(id))).status == :applied
+               assert [%{status: :revoked}] = Ash.read!(Entitlement, authorize?: false)
+               Repo.rollback(:abort)
+             end)
+
+    assert [%{status: :active}] = Ash.read!(Entitlement, authorize?: false)
+    assert [%{kind: :grant}] = Ash.read!(Kura.Library.EntitlementChange, authorize?: false)
+    assert [original] = Ash.read!(Kura.Integrations.OrderSync, authorize?: false)
+    assert original.last_synced_at == sync.last_synced_at and original.withheld_items == []
+    assert [_] = Ash.read!(IntegrationEvent, authorize?: false)
+  end
+
+  test "ambiguous refunds do not revoke existing rights" do
+    id = scope()
+    assert event("order.changed", 42, order(id)).status == :applied
+
+    invalid = [
+      refund(order(id), 0),
+      put_in(refund(order(id)), ["refunds", "items", Access.at(0), "amount"], "19.99"),
+      put_in(refund(order(id)), ["refunds", "items", Access.at(0), "refunded_payment"], false),
+      refund(order(id))
+      |> put_in(["refunds", "items", Access.at(0), "amount"], "4.99")
+      |> put_in(["refunds", "items", Access.at(0), "lines"], [])
+      |> put_in(["refunds", "items", Access.at(0), "line_count"], 0),
+      put_in(refund(order(id)), ["refunds", "complete"], false),
+      put_in(refund(order(id)), ["refunds", "count"], 2),
+      put_in(refund(order(id)), ["refunds", "items", Access.at(0), "parent_id"], 99),
+      put_in(refund(order(id)), ["refunds", "items", Access.at(0), "currency"], "EUR")
+    ]
+
+    for snapshot <- invalid do
+      assert event("order.changed", 42, snapshot).status == :rejected
+      assert [%{status: :active}] = Ash.read!(Entitlement, authorize?: false)
+    end
+  end
+
+  test "refund revokes a disabled reader's grant and correction cannot restore access" do
+    id = scope()
+    assert event("order.changed", 42, order(id)).status == :applied
+    [user] = Ash.read!(User, authorize?: false)
+    disabled = Map.merge(account(), %{"security_revision" => 2, "access" => "disabled"})
+
+    assert event("account.changed", 17, %{"complete" => true, "account" => disabled}).status ==
+             :applied
+
+    refunded = refund(order(id)) |> Map.put("account", disabled)
+    assert event("order.changed", 42, refunded).status == :applied
+    assert [%{status: :revoked}] = Ash.read!(Entitlement, authorize?: false)
+    stub_order(Map.put(order(id), "account", disabled))
+
+    assert {:error, _} =
+             Corrections.run(
+               "fixture",
+               42,
+               :restore,
+               "operator",
+               "verified correction",
+               Ecto.UUID.generate(),
+               30
+             )
+
+    assert [%{status: :revoked}] = Ash.read!(Entitlement, authorize?: false)
+    assert {:error, :denied} = Kura.Library.Reader.snapshot(user)
+  end
+
+  test "verified owner correction moves existing purchase and does not clear an operator block" do
+    id = scope()
+    assert event("order.changed", 42, order(id)).status == :applied
+    [grant] = Ash.read!(Entitlement, authorize?: false)
+    old = Ash.get!(User, grant.user_id, authorize?: false)
+    new = registered(18)
+
+    Ash.update!(grant, %{reason: "support block", correlation_ref: "fixture"},
+      action: :revoke,
+      actor: actor(:revoke)
+    )
+
+    corrected = order(id) |> Map.put("wp_user_id", 18) |> Map.put("account", account(18))
+    stub_order(corrected)
+    correlation = Ecto.UUID.generate()
+
+    assert :ok =
+             Corrections.run(
+               "fixture",
+               42,
+               :correct_owner,
+               "operator",
+               "verified transfer",
+               correlation
+             )
+
+    assert %{user_id: new_id, status: :revoked, operator_block: true} =
+             Ash.get!(Entitlement, grant.id, authorize?: false)
+
+    assert new_id == new.id
+    assert event("order.changed", 42, corrected).status == :applied
+    assert event("order.changed", 42, order(id)).status == :rejected
+
+    assert %{user_id: ^new_id, operator_block: true} =
+             Ash.get!(Entitlement, grant.id, authorize?: false)
+
+    assert {:ok, %{publications: []}} = Kura.Library.Reader.snapshot(old)
+    assert {:ok, %{publications: []}} = Kura.Library.Reader.snapshot(new)
+
+    assert Enum.any?(Ash.read!(Kura.Library.EntitlementChange, authorize?: false), fn change ->
+             change.entitlement_id == grant.id and change.kind == :correct_owner and
+               change.old_user_id == old.id and change.new_user_id == new.id and
+               change.correlation_ref == correlation
+           end)
   end
 
   test "only the recorded scope is granted and replay does not duplicate it" do

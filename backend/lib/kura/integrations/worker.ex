@@ -37,6 +37,7 @@ defmodule Kura.Integrations.Worker do
              :ok <- Apply.run(event, sync, snapshot) do
           transition(event, :apply, number, nil)
         else
+          {:review, code} -> transition(event, :reject, number, code)
           {kind, code} when is_atom(code) -> Repo.rollback({kind, code})
           _ -> Repo.rollback({:retry, :apply_failed})
         end
@@ -47,7 +48,7 @@ defmodule Kura.Integrations.Worker do
     _ -> {:error, {:retry, :apply_failed}}
   end
 
-  defp transaction(fun) do
+  def transaction(fun) do
     Repo.transaction(
       fn ->
         Repo.query!("SET LOCAL lock_timeout = '2s'")
@@ -70,12 +71,12 @@ defmodule Kura.Integrations.Worker do
       event.job_id == job_id
   end
 
-  defp serialize(%{wp_order_id: nil, wp_user_id: id}) do
+  def serialize(%{wp_order_id: nil, wp_user_id: id}) do
     Repo.query!("SELECT pg_advisory_xact_lock($1::bigint)", [id])
     nil
   end
 
-  defp serialize(event) do
+  def serialize(event) do
     attrs = Map.take(event, [:source_site, :wp_order_id])
     Ash.create!(OrderSync, attrs, action: :ensure_order, authorize?: false)
 
@@ -119,6 +120,8 @@ defmodule Kura.Integrations.Worker do
   def repair do
     {:ok, _} =
       transaction(fn ->
+        if Application.get_env(:kura, :snapshot_http), do: Receipts.scan_orders()
+
         rows =
           Repo.query!("""
           SELECT e.id, j.attempt, j.max_attempts
