@@ -132,11 +132,11 @@ Archiving a publication hides it from new distribution/assignment by default but
 
 A confirmed full refund revokes that purchase's grant. Other independent valid grants remain effective. Partial or ambiguous refunds need a defined line-item policy or manual review; do not infer digital ownership from refund amount alone. Financial decisions remain in WooCommerce.
 
-### 5.1 Offline protection — decision required before production
+### 5.1 Offline authorization and protection — owner approved 2026-12-13
 
-The baseline is a private bucket, short-lived authorized downloads, OS-protected app-private files, secure credentials, account-isolated caches, no export, and integrity checking. Additional file-level encryption is a laboratory candidate, not an excuse to implement custom cryptography. If licensing requires certified DRM or additional encryption, it is a release gate rather than a silent downgrade.
+The approved MVP baseline is a private bucket, authorized download URLs valid for 15 minutes, OS-protected app-private files, secure credentials, account-isolated caches, no export, and integrity checking. Additional file-level encryption or certified DRM is required only where publishing rights demand it; confirm those rights and validate actual device protection before release. Do not implement custom cryptography or silently downgrade licensing requirements.
 
-A renewable offline authorization window is proposed (30 days as an initial candidate). The final duration, treatment of permanently purchased titles, and expiry experience require approval before KURA-02/KURA-04 integration. A disconnected device cannot receive immediate revocations. Do not promise perfect copy prevention or remote deletion while offline.
+Offline authorization is valid for 30 days and renewable online after successful authorization. Permanent purchases remain owned unless legitimately revoked; expiry locks local access until successful renewal and does not revoke ownership. Preserve a still-valid authorization on transient network failures. Confirmed loss of effective access overrides cached authorization; another active grant can preserve access. A disconnected device cannot receive immediate revocations. Do not promise perfect copy prevention or remote deletion while offline. Online session lifetime remains a separate KURA-03 decision; clock anomaly UX and physical-device protection evidence remain acceptance requirements.
 
 ### 5.2 Privacy and account handling
 
@@ -182,7 +182,7 @@ Do not build future phases while the current vertical slice has a release-blocki
 |---|---|
 | Which Flutter/Readium package and PDF fallback; minimum supported OS versions | KURA-01 |
 | Existing Bible navigation, bookmarks, notes and reading-progress continuity requirements | KURA-01 inventory; KURA-05 migration |
-| Final offline authorization policy and required file protection based on publishing rights | KURA-02, validated again in KURA-04 |
+| Catalogue size/format limits and any additional protection required by publishing rights; clock anomaly UX and device protection evidence (30-day offline policy and baseline protection approved) | KURA-02/04; licensing compliance before release |
 | Paid format/bundle mappings, free title rules and partial refund handling | KURA-02/03 |
 | Current WordPress identity authority, guest claims, recovery flow, and acceptable fixed bearer expiry versus short-lived access with silent rotating refresh | KURA-03 |
 | Actual production catalogue size, reference devices, performance fixtures and network profile | KURA-01/04 |
@@ -193,6 +193,7 @@ The existing Kura GitHub repository was located; its metadata reports public vis
 
 ## 9. Revision and repository handling
 
+- Owner policy amendment, 2026-12-13 (v0.3.0 baseline): approved renewable 30-day offline authorization, permanent purchase ownership unless legitimately revoked, baseline OS-protected storage/account isolation/integrity subject to publishing rights, and 15-minute signed download URLs. No other policy or release approval implied.
 - v0.3.0: backend implementation companion added; explicit durable receipt versus applied ownership; native Ash extensions and authentication decision gate clarified. No new v1 customer features or altered latency targets.
 - v0.2.0: approved Kura name and existing repository; renumbered document IDs and delivery phases from `VR-*` to `KURA-*` one-for-one. Added backend bootstrap sub-slices without changing v1 customer scope.
 - No new features, brand artwork, final app identifiers or public deployment URLs are approved by this revision. Existing app-store package/bundle identifiers must not be renamed automatically.
