@@ -82,7 +82,6 @@ defmodule Kura.Library.Entitlement do
         case name do
           :correct_owner ->
             argument :new_user_id, :uuid, allow_nil?: false
-            change set_attribute(:user_id, arg(:new_user_id))
 
           :revoke ->
             change transition_state(:revoked, recheck?: true)
@@ -91,9 +90,6 @@ defmodule Kura.Library.Entitlement do
 
           :restore ->
             change transition_state(:active, recheck?: true)
-            change set_attribute(:revoked_at, nil)
-            change set_attribute(:revocation_reason, nil)
-            change set_attribute(:operator_block, false)
         end
 
         change GrantChange

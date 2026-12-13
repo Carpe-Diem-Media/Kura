@@ -36,6 +36,8 @@ defmodule Kura.Library.GrantChange do
     |> check_owner(actor)
   end
 
+  # Compare target values with the locked row. Ash can discard writes that
+  # match the caller's stale record if we prepare them before the lock.
   defp guard_change(%{data: grant} = cs, actor) do
     cond do
       grant.source_site != actor.source_site ->
@@ -48,13 +50,19 @@ defmodule Kura.Library.GrantChange do
         Changeset.add_error(cs, "owner unchanged")
 
       cs.action.name == :correct_owner ->
-        check_owner(cs, actor)
+        cs
+        |> Changeset.force_change_attribute(:user_id, cs.arguments.new_user_id)
+        |> check_owner(actor)
 
       cs.action.name == :revoke ->
         Changeset.force_change_attribute(cs, :operator_block, actor.kind == :operator)
 
-      true ->
-        cs
+      cs.action.name == :restore ->
+        Changeset.force_change_attributes(cs,
+          revoked_at: nil,
+          revocation_reason: nil,
+          operator_block: false
+        )
     end
   end
 

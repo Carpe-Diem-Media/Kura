@@ -182,6 +182,60 @@ defmodule Kura.LibraryTest do
   describe "published rights" do
     setup :publish
 
+    test "correction uses the locked owner even when the requested owner matches the stale record",
+         %{scope: scope} do
+      a = user(1)
+      b = user(2)
+      {:ok, original} = purchase(scope, a)
+
+      for {from, to, ref} <- [{a, b, "to-b"}, {b, a, "back-to-a"}] do
+        assert {:ok, corrected} =
+                 Kura.Library.correct_owner(original, to.id, "verified transfer", ref,
+                   actor: actor(:correct_owner)
+                 )
+
+        assert corrected.user_id == to.id
+        assert Ash.get!(Entitlement, original.id, actor: actor(:read)).user_id == to.id
+        assert [] = owned(from)
+        assert [%{id: id}] = owned(to)
+        assert id == scope.id
+        assert [change] = Enum.filter(audit(), &(&1.correlation_ref == ref))
+
+        assert {change.kind, change.old_user_id, change.new_user_id} ==
+                 {:correct_owner, from.id, to.id}
+      end
+    end
+
+    test "only an operator can restore a block added since the supplied revocation", %{
+      scope: scope
+    } do
+      {:ok, grant} = purchase(scope, user(1))
+      {:ok, stale} = update(grant, :revoke, evidence(), :integration)
+      {:ok, active} = update(stale, :restore, evidence(), :integration)
+      {:ok, blocked} = update(active, :revoke, evidence())
+      assert blocked.operator_block
+      assert {:error, _} = update(stale, :restore, evidence(), :integration)
+      assert Ash.get!(Entitlement, grant.id, actor: actor(:read)).operator_block
+      assert {:ok, restored} = update(stale, :restore, evidence())
+      assert restored.status == :active
+      refute restored.operator_block
+      assert is_nil(restored.revoked_at) and is_nil(restored.revocation_reason)
+      assert Ash.get!(Entitlement, grant.id, actor: actor(:read)).status == :active
+    end
+
+    test "a rejected audit insert rolls back the entitlement update", %{scope: scope} do
+      {:ok, grant} = purchase(scope, user(1))
+      # The sandbox rolls this constraint back with the test.
+      Repo.query!(
+        "ALTER TABLE entitlement_changes ADD CONSTRAINT reject_test_revoke CHECK (kind <> 'revoke') NOT VALID"
+      )
+
+      assert {:error, error} = update(grant, :revoke, evidence())
+      assert Exception.message(error) =~ "reject_test_revoke"
+      assert Ash.get!(Entitlement, grant.id, actor: actor(:read)).status == :active
+      assert [%{kind: :grant}] = audit()
+    end
+
     test "manual and free sources are independent and an aborted change rolls back its audit", %{
       scope: scope
     } do
