@@ -1,0 +1,2 @@
+dev	.devcore/dev.template	.env.dev.local
+test	.devcore/test.template	.env.test.local
