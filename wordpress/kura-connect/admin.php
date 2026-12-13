@@ -39,18 +39,20 @@ function integration_page(): void {
         $command = sanitize_key(wp_unslash($_POST['command'] ?? ''));
         $reason = sanitize_text_field(wp_unslash($_POST['reason'] ?? ''));
         $correlation = wp_unslash($_POST['correlation_id'] ?? '');
+        $item = $command === 'restore' ? filter_var($_POST['item_id'] ?? '', FILTER_VALIDATE_INT) : null;
         $event = wp_unslash($_POST['event_id'] ?? '');
         if (!in_array($command, ['replay', 'reconcile', 'restore', 'correct_owner'], true)
             || !$reason || strlen($reason) > 500 || !wp_is_uuid($correlation)
+            || ($command === 'restore' && (!$item || $item < 1))
             || ($command === 'replay' && !wp_is_uuid($event))) {
             error_log('Kura integration operator request rejected.');
             wp_die('Invalid integration request.');
         }
         $result = operator_request(['command' => $command, 'order_id' => $order, 'reason' => $reason,
-            'correlation_id' => $correlation, 'event_id' => $event]);
+            'correlation_id' => $correlation, 'event_id' => $event, 'item_id' => $item]);
         // A lost response does not prove the remote transaction failed.
         add_option('kura_operation_' . $correlation, [
-            'operator' => get_current_user_id(), 'order' => $order, 'command' => $command,
+            'operator' => get_current_user_id(), 'order' => $order, 'item_id' => $item, 'command' => $command,
             'receipt' => $command === 'replay' ? $event : null, 'reason' => $reason,
             'outcome' => $result ? ($result['status'] ?? 'accepted') : 'unconfirmed',
             'result_receipt' => $result['event_id'] ?? null, 'recorded_at' => time(),
@@ -82,6 +84,7 @@ function integration_page(): void {
     echo '</ul><form method="post">';
     wp_nonce_field('kura_integration_' . $order);
     echo '<input type="hidden" name="correlation_id" value="' . esc_attr(wp_generate_uuid4()) . '">';
-    echo '<label>Action <select name="command"><option value="reconcile">Reconcile order</option><option value="replay">Replay terminal receipt</option><option value="restore">Restore all revoked grants on this order, including blocks</option><option value="correct_owner">Move all grants to the verified order owner</option></select></label> ';
+    echo '<label>Action <select name="command"><option value="reconcile">Reconcile order</option><option value="replay">Replay terminal receipt</option><option value="restore">Restore one purchase line, including its blocks, or release its hold</option><option value="correct_owner">Move all grants to the verified order owner</option></select></label> ';
+    echo '<label>Original order item ID for restoration <input type="number" min="1" name="item_id"></label> ';
     echo '<label>Receipt ID for replay <input name="event_id"></label> <label>Reason <input name="reason" maxlength="500" required></label> <button class="button">Submit</button></form></div>';
 }

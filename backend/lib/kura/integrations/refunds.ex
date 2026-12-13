@@ -21,7 +21,7 @@ defmodule Kura.Integrations.Refunds do
       when is_list(items) and count === length(items) do
     quantities = Map.new(lines, &{&1["id"], &1["quantity"]})
 
-    with true <- refunded === count > 0,
+    with true <- refunded === (items != []),
          true <- is_binary(currency) and Regex.match?(~r/\A[A-Z]{3}\z/, currency),
          {:ok, total} <- money(total),
          true <- Decimal.gt?(total, 0),
@@ -120,7 +120,8 @@ defmodule Kura.Integrations.Refunds do
        ) do
     with {:ok, amount} <- money(total), {:ok, tax} <- money(tax) do
       Decimal.lte?(amount, 0) and Decimal.lte?(tax, 0) and
-        ((type == "line_item" and Map.has_key?(quantities, id) and is_integer(qty) and qty < 0) or
+        ((type == "line_item" and Map.has_key?(quantities, id) and is_integer(qty) and
+            (qty < 0 or (qty == 0 and (Decimal.lt?(amount, 0) or Decimal.lt?(tax, 0))))) or
            (type in ["fee", "shipping"] and is_integer(id) and id > 0))
     else
       _ -> false

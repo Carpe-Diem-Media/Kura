@@ -108,10 +108,19 @@ defmodule KuraWeb.IntegrationAdminController do
            do: {:ok, %{event_id: event.id}}
     end
 
-    defp execute(action, order, %{"reason" => reason}, actor, correlation)
+    defp execute(action, order, %{"reason" => reason} = data, actor, correlation)
          when action in [:restore, :correct_owner] do
-      case Corrections.run(actor.source_site, order, action, actor.ref, reason, correlation) do
+      case Corrections.run(
+             actor.source_site,
+             order,
+             action,
+             actor.ref,
+             reason,
+             correlation,
+             data["item_id"]
+           ) do
         :ok -> {:ok, %{status: "completed"}}
+        {:ok, receipt} -> {:ok, %{status: "queued", event_id: receipt.id}}
         error -> error
       end
     end

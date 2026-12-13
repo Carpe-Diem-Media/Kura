@@ -32,6 +32,11 @@ add_filter('pre_http_request', static function ($response, $args, $url) use (&$c
     check($body['staff_id'] === 1 && $body['order_id'] === $retry && $body['site'] === KURA_SITE
         && hash_equals(hash_hmac('sha256', $args['body'], KURA_OPERATOR_KEY), $args['headers']['X-Kura-Operator']),
         'signed operator and order');
+    if ($body['command'] === 'restore') {
+        check($body['item_id'] === first_item($retry)->get_id(), 'signed original line ID');
+        $commands[] = 'restore';
+        return ['response' => ['code' => 200], 'body' => '{"status":"queued","event_id":"fixture-receipt"}'];
+    }
     $commands[] = $body['command'];
     return ['response' => ['code' => 200], 'body' => '{"events":[]}'];
 }, 10, 3);
@@ -42,4 +47,14 @@ check($commands === ['reconcile', 'status'], 'authorized reconciliation and stat
 $audit = get_option('kura_operation_' . $_POST['correlation_id']);
 check($audit['order'] === $retry && $audit['operator'] === 1 && $audit['reason'] === 'missed delivery'
     && $audit['outcome'] === 'accepted', 'scoped operation recorded');
+$_POST['command'] = 'restore';
+$_POST['correlation_id'] = wp_generate_uuid4();
+denied_page();
+$_POST['item_id'] = (string) first_item($retry)->get_id();
+ob_start();
+integration_page();
+ob_end_clean();
+$audit = get_option('kura_operation_' . $_POST['correlation_id']);
+check($audit['item_id'] === first_item($retry)->get_id() && $audit['outcome'] === 'queued'
+    && $audit['result_receipt'] === 'fixture-receipt', 'targeted recovery receipt recorded');
 echo "WooCommerce staff checks passed.\n";

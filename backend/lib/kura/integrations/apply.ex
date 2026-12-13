@@ -23,9 +23,11 @@ defmodule Kura.Integrations.Apply do
          {:ok, refunded, review} <- Refunds.classify(snapshot, lines),
          existing = grants(event),
          true <- matching_sources?(existing, lines) do
-      withheld = Enum.uniq(sync.withheld_items ++ refunded)
-      review = review or sync.withheld_items -- refunded != []
-      remaining = Enum.filter(lines, &(&1["state"] == "reader" and &1["id"] not in withheld))
+      reader_lines = Enum.filter(lines, &(&1["state"] == "reader"))
+      reversed = for line <- reader_lines, line["id"] in refunded, do: line["id"]
+      withheld = Enum.uniq(sync.withheld_items ++ reversed)
+      unresolved = sync.withheld_items -- refunded
+      remaining = Enum.reject(reader_lines, &(&1["id"] in withheld))
 
       for grant <- existing, grant.wp_order_item_id in refunded, grant.status == :active do
         Ash.update!(grant, %{reason: "verified refund", correlation_ref: event.id},
@@ -61,6 +63,7 @@ defmodule Kura.Integrations.Apply do
       # alongside the reversal so support can recover any outstanding delivery.
       result =
         case result do
+          :ok when unresolved != [] -> {:review, :refund_review}
           {:error, code} when refunded != [] -> {:review, code}
           other -> other
         end

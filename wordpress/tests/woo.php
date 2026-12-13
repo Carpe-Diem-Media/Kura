@@ -403,6 +403,12 @@ $proof_refund->save();
 $confirmed = refund_evidence(wc_get_order($proof_order->get_id()));
 check($confirmed['items'][0]['refunded_payment'] === true, 'native gateway confirmation evidence');
 check($confirmed['order_total'] === (string) $proof_order->get_total(), 'exact order amount');
+$refund_line->set_quantity(0);
+$refund_line->save();
+$adjusted = refund_evidence(wc_get_order($proof_order->get_id()));
+check($adjusted['items'][0]['lines'][0]['quantity'] === 0
+    && $adjusted['items'][0]['lines'][0]['total'] === (string) $refund_line->get_total('edit'),
+    'HPOS retains the monetary adjustment without returning a unit');
 echo "WooCommerce refund evidence passed.\n";
 
 // Same refund amount with different attribution must schedule a fresh change.
