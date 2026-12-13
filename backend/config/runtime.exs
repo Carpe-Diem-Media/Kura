@@ -80,6 +80,8 @@ if config_env() == :test do
     callback: "https://reader.invalid/login"
   }
 
+  config :kura, :event_key, Base.encode64(:crypto.strong_rand_bytes(32))
+  config :kura, :snapshot_key, Base.encode64(:crypto.strong_rand_bytes(32))
   config :kura, :identity_http, plug: {Req.Test, Kura.Accounts.Wordpress}
 
   config :kura,

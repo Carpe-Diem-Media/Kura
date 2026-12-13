@@ -12,8 +12,9 @@ config :ash_oban, pro?: false
 config :kura, Oban,
   engine: Oban.Engines.Basic,
   notifier: Oban.Notifiers.Postgres,
-  queues: false,
-  plugins: false,
+  queues: [woocommerce: 2],
+  lifeline: [rescue_after: {2, :minutes}],
+  cron: [crontab: [{"* * * * *", Kura.Integrations.Worker, args: %{repair: true}}]],
   repo: Kura.Repo
 
 # These enable behaviors that will become the default in the next major

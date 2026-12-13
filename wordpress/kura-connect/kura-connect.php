@@ -10,6 +10,7 @@ namespace Kura\Connect;
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/offers.php';
 require_once __DIR__ . '/purchases.php';
+require_once __DIR__ . '/events.php';
 
 add_action('before_woocommerce_init', static function () {
     if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {
@@ -26,6 +27,7 @@ function install(): void {
     global $wpdb;
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     install_offers();
+    if (event_configured()) install_events();
     $table = table();
     dbDelta("CREATE TABLE $table (
         digest binary(32) NOT NULL,
@@ -177,7 +179,9 @@ function consume(array $input): ?int {
          AND c.expires>UNIX_TIMESTAMP() AND u.user_status=0 AND SHA2(u.user_pass,256)=%s",
         $candidate->snapshot, $digest, binding($state, $user, $candidate->snapshot), $id, hash('sha256', $user->user_pass)
     ));
-    return $count === 1 ? (int) $id : null;
+    if ($count !== 1) return null;
+    remember_reader((int) $id);
+    return (int) $id;
 }
 
 function invalidate(int $id): void {

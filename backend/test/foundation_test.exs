@@ -16,7 +16,9 @@ defmodule Kura.FoundationTest do
            ]
 
     assert Enum.sort(Ash.Domain.Info.resources(Kura.Integrations)) == [
+             Kura.Integrations.IntegrationEvent,
              Kura.Integrations.MappingRevision,
+             Kura.Integrations.OrderSync,
              Kura.Integrations.ProductMapping
            ]
 

@@ -117,3 +117,15 @@ KURA_WOO_DIR=/absolute/path/to/woocommerce bash wordpress/tests/run.sh woo
 The fixture uses WordPress 7.2, PHP 8.5, MariaDB 10.11 and HPOS with compatibility sync off. It runs classic order creation and the Store API cart controller, dispatches the Blocks submission hooks and reloads WooCommerce records. It simulates the staff API response and never calls a gateway. Run the DevCore TEST checks above for the Phoenix signature and PostgreSQL tests.
 
 For a separately approved installation, activation also creates the prefixed `kura_offers` table. Set a separate random `KURA_MAPPING_KEY` of at least 32 bytes on both servers and the HTTPS `KURA_API_ORIGIN` constant in WordPress. Only authorized staff should receive `kura_manage_mappings`. The plugin grants no capabilities on activation. Under WooCommerce → Kura scopes, load a published simple product with variation zero or an exact published variation and its published parent. Select the entire bundle and enter a reason. Compare the approved and checkout revisions after saving. If checkout is behind, reload and publish the approved revision again. Remove the title’s scopes from every affected offer before archival. If withdrawal remains pending even when revisions match, use “Publish approved revision again” to repeat the local check and signed confirmation. Archival stays blocked until Kura receives confirmation for every removal. See the [effective revision and review rules](docs/KURA-TECH-SPEC-v0.3.0.md#54-administration).
+
+## KURA-03C synthetic delivery proof
+
+Run `mix check` through the TEST wrapper above, then use the same extracted WooCommerce directory as 03B.
+
+```sh
+KURA_WOO_DIR=/absolute/path/to/woocommerce devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/delivery.exs'
+```
+
+The isolated HPOS fixture runs the 03B checks, persists an order notification and executes its Action Scheduler action. A private pipe carries the signed body into Phoenix, the receipt back to WordPress and the signed canonical read into WordPress REST. The test drains Oban manually and measures elapsed time from the synthetic order completion to reading both grants and audit records in the PostgreSQL sandbox. It excludes scheduler wait, real HTTP, payment processing and device refresh.
+
+Only the fixture supplies the event and snapshot keys, security history and settlement evidence. Kura generates separate random test keys for each run. No production configuration enables this path. Real account authority, durable security history, approved gateway and guest rules, refunds and reconciliation remain release gates. Keep the identity and offline policies unchanged.

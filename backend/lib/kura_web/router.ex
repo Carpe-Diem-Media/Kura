@@ -29,6 +29,11 @@ defmodule KuraWeb.Router do
     end
   end
 
+  scope "/v1/integrations", KuraWeb do
+    pipe_through [:private, :api]
+    post "/woocommerce/events", EventController, :receive_event
+  end
+
   scope "/v1/staff", KuraWeb do
     pipe_through [:private, :api]
     post "/offer", MappingController, :command

@@ -190,6 +190,27 @@ WordPress Action Scheduler owns outbound delivery/retries and missed-hook scans.
 
 See KURA-BOOT-001 for job configuration, actor policies, lifecycle and failure tests. The normal purchase visibility target remains unchanged; measure queue and apply lag rather than treating HTTP 202 as success.
 
+#### 03C fixture contract
+
+Send at most 2 KiB of UTF-8 JSON to the event route. Use exactly one of these bodies. Generate a UUID once and persist the exact bytes before delivery.
+
+```jsonl
+{"event_id":"018f772b-341e-7b91-b862-2cf1b97de036","source_site":"fixture","type":"order.changed","wp_order_id":42}
+{"event_id":"018f772b-341e-7b91-b862-2cf1b97de037","source_site":"fixture","type":"account.changed","wp_user_id":17}
+```
+
+Require the configured site and a positive signed 64-bit subject ID. Reject duplicate keys, extra fields and mixed subjects. Send a fresh decimal Unix second in `X-Kura-Time` and lowercase hex HMAC-SHA256 of `event.` followed by the timestamp, a period and the raw bytes in `X-Kura-Signature`. Allow 300 seconds of clock skew. Hash only the body for deduplication. Acknowledge with 202 or 200 and the matching event ID, body SHA-256 and durable receipt status. Keep unconfirmed deliveries visible after retry exhaustion.
+
+Use a separate authenticated HTTPS read credential for canonical snapshots. Neither key may serve identity, mapping or reader requests. Require explicit completeness and matching site, type and subject. An order read must identify the owner, settlement and refund evidence, line count and every line with its original ID, product, variation, quantity and recorded revision and scopes. Only the isolated test adapter may attest synthetic settlement. An account read should return only the verified ID, email, display name, authoritative access state and ordered security change evidence. An unknown state cannot authorize registration or reactivation.
+
+The approved fixture supplies a positive monotonic `security_revision`, current `access` and the last explicit `reactivated_at_revision` (zero if none). Kura locks the WordPress identity before reading account state and records the revision on User. An older revision cannot overwrite the account. A newer revision revokes sessions even when a missed disable and reactivation leave access active. Only an account event with a newer explicit reactivation can enable a disabled reader. Purchase events cannot reactivate anyone. A profile update cannot change site or owner.
+
+WordPress saves immutable notification bytes in its prefixed `kura_events` table. Action Scheduler claims deliveries for up to six attempts. Hourly repair revisits up to 100 orders, 100 relevant readers and 100 pending deliveries per pass. It compares change markers and reschedules missing deliveries. The canonical read posts the typed message to `/wp-json/kura/v1/snapshot` with the same signing scheme and the separate `snapshot.` purpose and key. For purchases, require exact manifest membership and multiplicity, unique line IDs, historical scope equality and unchanged owner and line evidence on later applications. A rebuilt identity after application requires review.
+
+Only the isolated synthetic settlement adapter may qualify a paid processing or completed order without refunds. WC Order Test supplies no settlement authority. Before launch the owner must approve gateway-specific capture evidence tied to amount, currency and order, verified guest attachment, audited manual confirmation and explicit free offers. Cancellation, refund or uncertainty prevents new grants. Reversals and broader reconciliation belong to 03D.
+
+The store must identify its disable authority and durable security history before release. WordPress 7.2 can fire `wp_set_password` before persistence in `wp_update_user` and after persistence in `wp_set_password`. A hook counter alone cannot recover a missed reset or a disable followed by reactivation. Never send or retain credential material for comparison.
+
 ### 5.4 Administration
 
 Use a native WordPress admin menu with a narrowly scoped capability and CSRF nonce checks. The plugin is a UI to the reader API for publication records, mappings, grants and integration status; avoid maintaining two editable authoritative publication catalogues. Admin actions include create/edit publication, upload/verify file, publish/archive, map exact WooCommerce product/variation scopes, inspect failed sync, retry/reconcile and grant/revoke with reason. No arbitrary R2 object path or URL from a customer is trusted. Log operator, action, affected IDs, reason and timestamp. No unreviewed changes to orders or payments.
@@ -221,7 +242,7 @@ The following routes are proposed names for KURA-02/03, not a requirement for an
 | `POST /v1/auth/logout` | User session | Revoke session; local logout proceeds even if offline. |
 | `GET /v1/library` | User session | Complete effective library + signed offline authorization; no order history or R2 URLs. |
 | `POST /v1/files/{file_id}/download` | User session | Check active entitlement and file availability; return short-lived GET URL and integrity metadata. |
-| `POST /v1/integrations/woocommerce/events` | WordPress service | Signed order-change notification; durable receipt and queued canonical application. HTTP 202 is receipt only. |
+| `POST /v1/integrations/woocommerce/events` | WordPress service | Signed order or account notification; durable receipt and queued canonical application. HTTP 202 is receipt only. |
 | `GET /health/live`, `GET /health/ready` | Monitoring | Minimal process/readiness indicators, no secrets or customer data. |
 
 Add only the minimal admin endpoints required by the WordPress admin UI (publication/file/mapping/grant commands, event diagnostics, replay). WordPress exposes a signed internal order snapshot endpoint and identity handoff routes; exact names and payloads are finalized in KURA-03. Avoid a generic arbitrary remote query endpoint.
