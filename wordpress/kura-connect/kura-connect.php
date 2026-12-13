@@ -61,8 +61,8 @@ function transaction(string $state): ?array {
         && preg_match('/^[A-Za-z0-9_-]{43}$/D', $data['challenge']) ? $data : null;
 }
 
-function binding(string $state, \WP_User $user): string {
-    return hash_hmac('sha256', $state . ':' . $user->ID . ':' . $user->user_pass, KURA_IDENTITY_KEY);
+function binding(string $state, \WP_User $user, string $sessions): string {
+    return hash_hmac('sha256', $state . ':' . $user->ID . ':' . $user->user_pass . ':' . $sessions, KURA_IDENTITY_KEY);
 }
 
 function issue(string $state): ?string {
@@ -74,12 +74,29 @@ function issue(string $state): ?string {
     if (!$user->exists() || (int) $user->user_status !== 0) {
         return null;
     }
+    // Core stores all browser sessions in one user-meta value. Bind the
+    // same snapshot that contains this browser, even if WP cached it.
+    $token = wp_get_session_token();
+    if (!$token || wp_validate_auth_cookie('', 'logged_in') !== $user->ID) {
+        return null;
+    }
+    $sessions = get_user_meta($user->ID, 'session_tokens', true);
+    $expiration = $sessions[hash('sha256', $token)]['expiration'] ?? 0;
+    if (!$expiration) {
+        return null;
+    }
+    $snapshot = hash('sha256', maybe_serialize($sessions));
     $code = encode(random_bytes(32));
     $table = table();
     $wpdb->query("DELETE FROM $table WHERE expires <= UNIX_TIMESTAMP() LIMIT 100");
     $count = $wpdb->query($wpdb->prepare(
-        "INSERT INTO $table (digest,binding,user_id,expires) VALUES (UNHEX(%s),UNHEX(%s),%d,UNIX_TIMESTAMP()+90)",
-        hash('sha256', $code), binding($state, $user), $user->ID
+        "INSERT INTO $table (digest,binding,user_id,expires)
+         SELECT UNHEX(%s),UNHEX(%s),user_id,LEAST(UNIX_TIMESTAMP()+90,%d)
+         FROM $wpdb->usermeta
+         WHERE user_id=%d AND meta_key='session_tokens' AND SHA2(meta_value,256)=%s
+         AND UNIX_TIMESTAMP()<%d",
+        hash('sha256', $code), binding($state, $user, $snapshot), $expiration,
+        $user->ID, $snapshot, $expiration
     ));
     return $count === 1 ? $code : null;
 }
@@ -131,7 +148,12 @@ function consume(array $input): ?int {
     }
     $table = table();
     $digest = hash('sha256', $code);
-    $id = $wpdb->get_var($wpdb->prepare("SELECT user_id FROM $table WHERE digest=UNHEX(%s)", $digest));
+    $candidate = $wpdb->get_row($wpdb->prepare(
+        "SELECT c.user_id, SHA2(m.meta_value,256) AS snapshot
+         FROM $table c JOIN $wpdb->usermeta m ON m.user_id=c.user_id
+         WHERE c.digest=UNHEX(%s) AND m.meta_key='session_tokens'", $digest
+    ));
+    $id = $candidate->user_id ?? null;
     $user = $id ? get_userdata((int) $id) : false;
     if (!$user) {
         return null;
@@ -140,9 +162,11 @@ function consume(array $input): ?int {
     // expiry in the winning statement, even if WP's user cache was stale.
     $count = $wpdb->query($wpdb->prepare(
         "DELETE c FROM $table c JOIN $wpdb->users u ON u.ID=c.user_id
-         WHERE c.digest=UNHEX(%s) AND c.binding=UNHEX(%s) AND c.user_id=%d
+         JOIN $wpdb->usermeta m ON m.user_id=c.user_id
+         WHERE m.meta_key='session_tokens' AND SHA2(m.meta_value,256)=%s
+         AND c.digest=UNHEX(%s) AND c.binding=UNHEX(%s) AND c.user_id=%d
          AND c.expires>UNIX_TIMESTAMP() AND u.user_status=0 AND SHA2(u.user_pass,256)=%s",
-        $digest, binding($state, $user), $id, hash('sha256', $user->user_pass)
+        $candidate->snapshot, $digest, binding($state, $user, $candidate->snapshot), $id, hash('sha256', $user->user_pass)
     ));
     return $count === 1 ? (int) $id : null;
 }

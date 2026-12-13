@@ -80,9 +80,18 @@ $user = wp_authenticate('fixture', $password);
 check($user instanceof \WP_User && $user->ID === 1, 'WordPress authentication');
 wp_set_current_user($user->ID);
 
+$_SERVER['REQUEST_METHOD'] = 'POST';
+check(issue($state) === null, 'no browser cookie');
+function fresh_browser() {
+    wp_cache_delete(1, 'user_meta');
+    $expires = time() + 600;
+    $_COOKIE[LOGGED_IN_COOKIE] = wp_generate_auth_cookie(1, $expires, 'logged_in');
+    check(wp_validate_auth_cookie('', 'logged_in') === 1, 'fresh browser cookie');
+}
+fresh_browser();
+
 // Exercise the real confirmation handler. Intercept the redirect before
 // leaving this isolated process and forward only the callback to ExUnit.
-$_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = $_REQUEST = ['state' => $start['state'], '_wpnonce' => wp_create_nonce('kura_' . $start['state'])];
 add_filter('wp_redirect', static function ($url, $status) {
     check($status === 303 && str_starts_with($url, KURA_CALLBACK . '#'), 'fixed redirect');
@@ -125,16 +134,21 @@ wp_set_password(wp_generate_password(32), 1);
 check(redeem($input)->get_status() === 401, 'password reset');
 wp_set_current_user(0);
 wp_set_current_user(1);
+fresh_browser();
 $input['code'] = issue($state);
 wp_update_user(['ID' => 1, 'display_name' => 'Updated fixture']);
 check(redeem($input)->get_status() === 401, 'profile change');
 $input['code'] = issue($state);
+check(!empty($input['code']), 'pending code before revocation');
 $sessions = \WP_Session_Tokens::get_instance(1);
 $sessions->create(time() + 600);
 $sessions->destroy_all();
 check(redeem($input)->get_status() === 401, 'session revocation');
-$input['code'] = issue($state);
+check(issue($state) === null, 'revoked browser cannot confirm');
 putenv('PROOF_KEY=' . KURA_IDENTITY_KEY);
+fresh_browser();
+$input['code'] = issue($state);
+check(!empty($input['code']), 'fresh browser after revocation');
 foreach ([0,1] as $i) {
     $processes[$i] = proc_open([PHP_BINARY, __FILE__, (string)$i], [['pipe','r'],['pipe','w'],STDERR], $pipes);
     fwrite($pipes[0], wp_json_encode($input));
