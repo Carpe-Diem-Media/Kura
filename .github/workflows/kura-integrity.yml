@@ -1,0 +1,93 @@
+name: Kura verification
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+concurrency:
+  group: kura-integrity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MIX_ENV: test
+      PGHOST: 127.0.0.1
+      PGPORT: '55433'
+      PGDATABASE: kura_test
+      PGUSER: kura_test
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record checkout and test CI helpers
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "PR head $PR_HEAD, checkout $GITHUB_SHA, tree $(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_STEP_SUMMARY"
+          /usr/bin/python3 -B -m unittest discover -s tests
+      - uses: ./.github/actions/backend-setup
+        with:
+          mode: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'restore' || 'cold' }}
+      - name: Provision disposable PostgreSQL
+        run: bash tools/ci/database.sh provision
+      - name: Verify schema lifecycle and run full suite
+        id: verify
+        working-directory: backend
+        run: |
+          time mix check.deep
+          test -z "$(git status --porcelain --untracked-files=all -- .)"
+          echo "Backend passed on $GITHUB_SHA in ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          echo "verified=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Dispose of job database
+        if: always() && env.POSTGRES_CONTAINER != ''
+        run: docker stop "$POSTGRES_CONTAINER"
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      verified: ${{ steps.audit.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+          install-hex: 'false'
+          install-rebar: 'false'
+      - id: audit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          time python3 tools/ci/hex_security_audit.py
+          echo "Fresh Hex audit passed on $GITHUB_SHA in ${SECONDS}s. See audit log for SARIF." >> "$GITHUB_STEP_SUMMARY"
+          echo "verified=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  integrity:
+    name: Kura Integrity
+    if: always()
+    needs: [backend, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require both proofs for this checkout
+        env:
+          BACKEND: ${{ needs.backend.result }}
+          SECURITY: ${{ needs.security.result }}
+          BACKEND_SHA: ${{ needs.backend.outputs.verified }}
+          SECURITY_SHA: ${{ needs.security.outputs.verified }}
+        run: |
+          echo "Backend $BACKEND, security $SECURITY, checkout $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $BACKEND == success && $SECURITY == success &&
+             $BACKEND_SHA == "$GITHUB_SHA" && $SECURITY_SHA == "$GITHUB_SHA" ]]
+      - name: Reject cancelled workflow
+        if: cancelled()
+        run: exit 1

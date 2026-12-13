@@ -1,0 +1,48 @@
+name: Prepare Kura dependencies
+description: Install pinned tools and prepare only locked dependencies.
+inputs:
+  mode:
+    description: restore, cold or publish
+    required: true
+outputs:
+  key:
+    description: Exact cache key, empty on an unidentified image
+    value: ${{ steps.platform.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+      with:
+        version-file: .tool-versions
+        version-type: strict
+        install-hex: 'false'
+        install-rebar: 'false'
+    - name: Pin Mix tools and identify image
+      shell: bash
+      id: platform
+      env:
+        INPUT_HASH: ${{ hashFiles('.tool-versions', 'backend/mix.lock', 'backend/mix.exs', 'backend/config/**/*.exs', 'tools/ci/cache_manifest.py', 'tools/ci/prepare_cached_dependencies.sh', '.github/actions/backend-setup/action.yml', '.github/workflows/backend-cache.yml') }}
+      run: |
+        mix local.hex 2.6.0 --force
+        echo "MIX_REBAR3=$(command -v rebar3)" >> "$GITHUB_ENV"
+        if [[ -n ${ImageOS:-} && -n ${ImageVersion:-} && -n $INPUT_HASH ]]; then
+          echo "key=kura-v1-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion-$MIX_ENV-$INPUT_HASH" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Restore dependencies from main
+      id: cache
+      if: inputs.mode == 'restore' && steps.platform.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.platform.outputs.key }}
+        path: |
+          backend/deps
+          backend/_build/test/lib
+          backend/_build/ci-dependency-cache.json
+    - name: Validate and compile locked dependencies
+      shell: bash
+      working-directory: backend
+      env:
+        CACHE_RESTORE_OUTCOME: ${{ steps.cache.outcome }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: bash ../tools/ci/prepare_cached_dependencies.sh

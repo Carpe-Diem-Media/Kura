@@ -1,0 +1,11 @@
+name: Nightly hardening
+on:
+  schedule:
+    - cron: '0 2 * * *'
+      timezone: Africa/Johannesburg
+permissions:
+  contents: read
+jobs:
+  cold:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/kura-integrity.yml
