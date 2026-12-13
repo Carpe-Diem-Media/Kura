@@ -43,6 +43,18 @@ function redeem($input, $signed = true) {
 
 if (isset($argv[1])) {
     require '/proof/kura-connect/kura-connect.php';
+    if ($argv[1] === 'revoke') {
+        // Leave another browser logged in. Pause after core commits the
+        // session change but before the plugin's cleanup hook runs.
+        add_action('updated_user_meta', static function ($meta, $id, $key) {
+            if ($key === 'session_tokens') {
+                echo "revoked\n";
+                fgets(STDIN);
+            }
+        }, 1, 3);
+        \WP_Session_Tokens::get_instance(1)->destroy(trim(fgets(STDIN)));
+        exit;
+    }
     $input = json_decode(stream_get_contents(STDIN), true);
     // Both independent sessions must reach the conditional delete before either proceeds.
     add_filter('query', static function ($sql) use ($argv) {
@@ -146,6 +158,37 @@ $sessions->destroy_all();
 check(redeem($input)->get_status() === 401, 'session revocation');
 check(issue($state) === null, 'revoked browser cannot confirm');
 putenv('PROOF_KEY=' . KURA_IDENTITY_KEY);
+$sessions->create(time() + 600);
+foreach (['INSERT INTO', 'DELETE c FROM'] as $boundary) {
+    fresh_browser();
+    $worker = proc_open([PHP_BINARY, __FILE__, 'revoke'], [['pipe','r'],['pipe','w'],STDERR], $pipes);
+    $paused = false;
+    $barrier = static function ($sql) use ($boundary, $worker, $pipes, &$paused) {
+        if (!$paused && str_starts_with($sql, $boundary . ' ' . table())) {
+            $paused = true;
+            fwrite($pipes[0], wp_get_session_token() . "\n");
+            stream_set_timeout($pipes[1], 5);
+            check(fgets($pipes[1]) === "revoked\n", 'session write barrier');
+            if ($boundary === 'INSERT INTO') {
+                fclose($pipes[0]);
+                check(proc_close($worker) === 0, 'cleanup before insert');
+            }
+        }
+        return $sql;
+    };
+    add_filter('query', $barrier);
+    $input['code'] = issue($state);
+    $accepted = $input['code'] !== null && redeem($input)->get_status() === 200;
+    remove_filter('query', $barrier);
+    if ($boundary === 'DELETE c FROM') {
+        fclose($pipes[0]);
+        check(proc_close($worker) === 0, 'cleanup after redemption');
+    }
+    check($paused, 'race barrier reached');
+    $outcomes[] = $accepted ? 'accepted' : 'denied';
+}
+fwrite(STDERR, 'Session lifecycle: confirmation ' . $outcomes[0] . ', pending redemption ' . $outcomes[1] . "\n");
+check($outcomes === ['denied', 'denied'], 'revoked session lifecycle');
 fresh_browser();
 $input['code'] = issue($state);
 check(!empty($input['code']), 'fresh browser after revocation');
