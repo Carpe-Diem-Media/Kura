@@ -1,5 +1,5 @@
 defmodule Kura.OfflineCandidate do
-  @moduledoc "Fixture-only proof of the proposed 30-day offline policy."
+  @moduledoc "Fixture-only proof of the approved 30-day offline policy."
   @validity 30 * 86400
 
   def issue(user, installation, now, private_key) do
