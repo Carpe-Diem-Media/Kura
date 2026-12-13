@@ -15,8 +15,15 @@ defmodule Kura.FoundationTest do
              Kura.Accounts.User
            ]
 
-    for domain <- [Kura.Library, Kura.Integrations],
-        do: assert(Ash.Domain.Info.resources(domain) == [])
+    assert Ash.Domain.Info.resources(Kura.Integrations) == []
+
+    assert Enum.sort(Ash.Domain.Info.resources(Kura.Library)) == [
+             Kura.Library.Entitlement,
+             Kura.Library.EntitlementChange,
+             Kura.Library.Publication,
+             Kura.Library.PublicationFile,
+             Kura.Library.PublicationScope
+           ]
 
     assert %Oban.Config{repo: Kura.Repo, testing: :manual} = Oban.config()
     assert [[0]] = Repo.query!("SELECT count(*) FROM oban_jobs").rows
