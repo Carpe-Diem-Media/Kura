@@ -436,7 +436,8 @@ defmodule Kura.LibraryTest do
     conn = post(reader(a), path)
     assert get_resp_header(conn, "cache-control") == ["private, no-store"]
     body = json_response(conn, 200)
-    assert body["id"] == current.id and body["size_bytes"] == current.size_bytes
+    refute Map.has_key?(body, "id")
+    assert body["file_id"] == current.id and body["size_bytes"] == current.size_bytes
     assert body["sha256"] == current.sha256 and body["version"] == 1
     refute Map.has_key?(body, "object_key")
     uri = URI.parse(body["url"])
@@ -454,15 +455,29 @@ defmodule Kura.LibraryTest do
     assert {:error, :denied} = Reader.snapshot(a)
   end
 
-  defp epub(extra \\ [], ref \\ "c") do
+  defp epub(opts \\ []) do
+    opf = Keyword.get(opts, :opf, "book.opf")
+    href = Keyword.get(opts, :href, "c.xhtml")
+    ref = Keyword.get(opts, :ref, "c")
+    mime = Keyword.get(opts, :mime, "application/xhtml+xml")
+
+    chapter =
+      Keyword.get(
+        opts,
+        :chapter,
+        ~s(<html xmlns="http://www.w3.org/1999/xhtml"><body>Fixture</body></html>)
+      )
+
     entries = [
       {~c"mimetype", "application/epub+zip"},
       {~c"META-INF/container.xml",
-       ~s(<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>)},
-      {~c"book.opf",
-       ~s(<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="#{ref}"/></spine></package>)},
-      {~c"c.xhtml", ~s(<html xmlns="http://www.w3.org/1999/xhtml"><body>Fixture</body></html>)}
+       ~s(<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="#{opf}" media-type="application/oebps-package+xml"/></rootfiles></container>)},
+      {String.to_charlist(opf),
+       ~s(<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="c" href="#{href}" media-type="#{mime}"/></manifest><spine><itemref idref="#{ref}"/></spine></package>)},
+      {~c"c.xhtml", chapter}
     ]
+
+    extra = Keyword.get(opts, :extra, [])
 
     {:ok, {_, bytes}} =
       :zip.create(~c"fixture.epub", entries ++ extra, [:memory, {:uncompress, [~c""]}])
@@ -537,15 +552,84 @@ defmodule Kura.LibraryTest do
     for {data, v} <-
           Enum.with_index(
             [
-              epub([{~c"../bad", "x"}]),
-              epub([], "missing"),
-              epub([{~c"big.txt", String.duplicate("x", 100_000)}]),
+              epub(extra: [{~c"../bad", "x"}]),
+              epub(ref: "missing"),
               "broken"
             ],
             1
           ) do
       assert {:ok, %{status: :rejected}} =
                check_object(object(scope, "application/epub+zip", byte_size(data), v), 200, data)
+    end
+  end
+
+  test "spine parsing rejects malformed or mislabeled content and escaping references", ctx do
+    scope = new_scope(ctx.draft, :epub)
+
+    for {data, version} <-
+          Enum.with_index(
+            [
+              epub(chapter: <<255, 0, 1>>),
+              epub(chapter: "<html>"),
+              epub(chapter: "<unrelated/>"),
+              epub(mime: "image/svg+xml"),
+              epub(opf: "OPS/book.opf", href: "../../c.xhtml"),
+              epub(opf: "OPS/book.opf", href: "%2e%2e/%2e%2e/c.xhtml"),
+              epub(href: "/c.xhtml")
+            ],
+            1
+          ) do
+      file = object(scope, "application/epub+zip", byte_size(data), version)
+      assert {:ok, %{status: :rejected}} = check_object(file, 200, data)
+    end
+  end
+
+  test "nested XHTML navigation and SVG resolve inside the publication", ctx do
+    scope = new_scope(ctx.draft, :epub)
+
+    nav = """
+    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+      <head><title>Inhoud</title></head><body><nav epub:type="toc">
+      <ol><li><a href="#book">Boek</a><ol><li><a href="#chapter">Hoofstuk</a></li></ol></li></ol>
+      </nav><section id="book"><h1 id="chapter">Hoofstuk</h1></section></body>
+    </html>
+    """
+
+    for {data, version} <-
+          Enum.with_index(
+            [
+              epub(opf: "OPS/package/book.opf", href: "./../../c.xhtml", chapter: nav),
+              epub(
+                href: "./c.xhtml",
+                mime: "image/svg+xml",
+                chapter:
+                  ~s(<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>)
+              )
+            ],
+            1
+          ) do
+      file = object(scope, "application/epub+zip", byte_size(data), version)
+      assert {:ok, %{status: :verified}} = check_object(file, 200, data)
+    end
+  end
+
+  test "provisional object and expansion limits stop verification without terminal rejection",
+       ctx do
+    large = object(ctx.scope, "application/pdf", 128 * 1024 * 1024 + 1, 1)
+
+    assert {:error, _} =
+             Kura.Library.verify_object(large.id, actor: actor(:verify_object, :system))
+
+    scope = new_scope(ctx.draft, :epub)
+    data = epub(extra: [{~c"big.txt", String.duplicate("x", 100_000)}])
+    compressed = object(scope, "application/epub+zip", byte_size(data), 1)
+    assert {:error, _} = check_object(compressed, 200, data)
+
+    for file <- [large, compressed] do
+      assert %{status: :pending, sha256: nil} =
+               Ash.get!(PublicationFile, file.id, actor: actor(:read))
+
+      assert {:error, _} = update(file, :release)
     end
   end
 

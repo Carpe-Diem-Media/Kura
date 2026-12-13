@@ -2,8 +2,10 @@ defmodule Kura.Library.Verification do
   @formats %{epub: "application/epub+zip", pdf: "application/pdf", mp3: "audio/mpeg"}
   @max_bytes 128 * 1024 * 1024
 
+  def inspect_object(%{size_bytes: size}) when size > @max_bytes, do: {:error, :unavailable}
+
   def inspect_object(file) do
-    if file.size_bytes <= @max_bytes and @formats[file.scope.format] == file.mime_type do
+    if @formats[file.scope.format] == file.mime_type do
       dir = Path.join(System.tmp_dir!(), "kura-" <> Ecto.UUID.generate())
       File.mkdir!(dir)
 

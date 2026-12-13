@@ -59,7 +59,7 @@ defmodule Kura.Library.Reader do
 
     case scope.files do
       [] -> Map.merge(base, %{availability: :unavailable, file: nil})
-      [file] -> Map.merge(base, %{availability: :available, file: metadata(file)})
+      [file] -> Map.merge(base, %{availability: :available, file: metadata(file, :id)})
     end
   end
 
@@ -67,7 +67,7 @@ defmodule Kura.Library.Reader do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          {:ok, %PublicationFile{} = file} <- Library.authorize_download(uuid, actor: actor) do
       with {:ok, link} <- Kura.Storage.R2.sign(file.object_key) do
-        {:ok, Map.merge(metadata(file), link)}
+        {:ok, Map.merge(metadata(file, :file_id), link)}
       end
     else
       {:error, %Ash.Error.Unknown{}} -> {:error, :unavailable}
@@ -76,5 +76,8 @@ defmodule Kura.Library.Reader do
   end
 
   def download(_, _), do: {:error, :denied}
-  defp metadata(file), do: Map.take(file, [:id, :version, :size_bytes, :sha256, :mime_type])
+
+  defp metadata(file, id_field) do
+    file |> Map.take([:version, :size_bytes, :sha256, :mime_type]) |> Map.put(id_field, file.id)
+  end
 end

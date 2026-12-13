@@ -17,6 +17,11 @@ def require(condition):
         raise ValueError("invalid publication")
 
 
+def within_budget(condition):
+    if not condition:
+        sys.exit(75)  # Incomplete verification, never a terminal content decision.
+
+
 def safe_path(name):
     require(name and "\\" not in name and ":" not in name)
     require(all(part not in ("", ".", "..") for part in name.split("/")))
@@ -24,16 +29,17 @@ def safe_path(name):
 
 
 def xml(book, name):
-    require(book.getinfo(name).file_size <= 2**20)
+    within_budget(book.getinfo(name).file_size <= 2**20)
     data = book.read(name).decode("utf-8-sig")
-    require("<!DOCTYPE" not in data and "<!ENTITY" not in data)
+    require("<!DOCTYPE" not in data.replace("<!DOCTYPE html>", "") and "<!ENTITY" not in data)
     return ET.fromstring(data)
 
 
 def epub(path):
     with zipfile.ZipFile(path) as book:
         entries = book.infolist()
-        require(0 < len(entries) <= 4096)
+        require(entries)
+        within_budget(len(entries) <= 4096)
         require(entries[0].filename == "mimetype" and entries[0].header_offset == 0)
         require(entries[0].compress_type == zipfile.ZIP_STORED)
         names = set()
@@ -46,8 +52,8 @@ def epub(path):
             require(item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED))
             require(not item.flag_bits & 1)
             total += item.file_size
-            require(total <= 256 * 2**20 and item.file_size <= 32 * 2**20)
-            require(item.file_size <= max(1, item.compress_size) * 200)
+            within_budget(total <= 256 * 2**20 and item.file_size <= 32 * 2**20)
+            within_budget(item.file_size <= max(1, item.compress_size) * 200)
         require(book.testzip() is None)
         require(book.read("mimetype") == b"application/epub+zip")
         container = xml(book, "META-INF/container.xml")
@@ -62,20 +68,32 @@ def epub(path):
             key = item.attrib["id"]
             href = urlsplit(item.attrib["href"])
             require(key and key not in manifest and not href.scheme and not href.netloc)
-            target = posixpath.join(posixpath.dirname(opf), safe_path(unquote(href.path)))
+            # Only references may contain dot segments. ZIP entry names stay strict.
+            relative = unquote(href.path, errors="strict")
+            require(relative and not relative.startswith("/") and "\\" not in relative)
+            target = safe_path(posixpath.normpath(posixpath.join(posixpath.dirname(opf), relative)))
             require(not book.getinfo(target).is_dir())
-            manifest[key] = item.attrib["media-type"]
+            manifest[key] = (target, item.attrib["media-type"])
         spine = package.findall("{*}spine/{*}itemref")
-        require(spine and all(manifest[item.attrib["idref"]] in
-                ("application/xhtml+xml", "image/svg+xml") for item in spine))
+        require(spine)
+        for target, mime in {manifest[item.attrib["idref"]] for item in spine}:
+            document = xml(book, target)
+            if mime == "application/xhtml+xml":
+                require(document.tag == "{http://www.w3.org/1999/xhtml}html")
+                require(document.find("{http://www.w3.org/1999/xhtml}body") is not None)
+            else:
+                require(mime == "image/svg+xml" and document.tag == "{http://www.w3.org/2000/svg}svg")
 
 
 def probe(command):
     result = subprocess.run(command, capture_output=True, timeout=10,
                             env={"PATH": os.defpath, "LC_ALL": "C"})
-    if result.returncode < 0:
-        sys.exit(1)
-    require(result.returncode == 0)
+    # A failed process alone cannot distinguish damaged bytes from a tool outage.
+    if result.returncode != 0:
+        if (command[0] == "ffprobe" and result.returncode == 1 and
+                result.stderr.rstrip().endswith(b": Invalid data found when processing input")):
+            raise ValueError("invalid media")
+        sys.exit(75)
     return result.stdout
 
 
@@ -86,14 +104,19 @@ def validate(kind, path):
         with open(path, "rb") as content:
             require(content.read(5) == b"%PDF-")
         info = probe(["pdfinfo", path])
-        require(any(line.startswith(b"Pages:") and int(line.split()[1]) > 0
-                    for line in info.splitlines()))
+        pages = next((line.split()[-1] for line in info.splitlines() if line.startswith(b"Pages:")), b"")
+        if not pages.isdigit():
+            sys.exit(75)
+        require(int(pages) > 0)
     elif kind == "mp3":
         info = probe(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
                       "-f", "mp3", "-select_streams", "a:0", "-count_frames",
                       "-show_entries", "stream=codec_name,nb_read_frames",
                       "-of", "csv=p=0", path])
-        require(info.startswith(b"mp3,") and int(info.split(b",")[1]) > 0)
+        codec, _, frames = info.strip().partition(b",")
+        if not frames.isdigit():
+            sys.exit(75)
+        require(codec == b"mp3" and int(frames) > 0)
     else:
         raise ValueError("unsupported format")
 
