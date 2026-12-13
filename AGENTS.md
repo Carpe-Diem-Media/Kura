@@ -7,6 +7,15 @@ Keep this repository focused on the Elixir backend. The Flutter reader consumes 
 - Check reader access before serving private files from Cloudflare R2. Keep provider credentials on the server and out of Git.
 - Update the README with setup and test commands when the application exists.
 
+## Before changing the backend
+
+Read the [product](docs/KURA-PRODUCT-SPEC-v0.3.0.md) and [technical](docs/KURA-TECH-SPEC-v0.3.0.md) specifications for the assigned slice. The [bootstrap guide](docs/KURA-BACKEND-BOOTSTRAP-v0.3.0.md) describes the proposed implementation. These drafts do not authorize scaffolding, deployment, or publication.
+
+- Keep Phoenix focused on HTTP. Put business rules, authorization and schema definitions in Ash. Use one AshPostgres repository and supervise Oban once against that repository.
+- Follow the phase order in the README. Check installed generator help and record the resolved toolchain and lockfile. Inspect partial output before retrying a failed phase.
+- Review installer migrations and Ash snapshots before generating changes. Commit migrations with their snapshots. Never migrate unfinished scaffolding or rewrite deployed migrations.
+- Verify the assigned slice against section 12 of the bootstrap guide. Keep real integrations disabled in tests. Use synthetic fixtures and keep customer data, licensed files and internal security findings out of this public repository.
+
 ## Local development variables
 
 Use `~/.config/kura/.env` to save and retrieve Kura development variables and locally generated secrets. Read only the variables needed for the task. Keep the file private (mode `0600`) and outside Git.
@@ -19,6 +28,8 @@ Use `~/.config/kura/.env` to save and retrieve Kura development variables and lo
 
 Always use DevCore for local PostgreSQL work. Never start a separate PostgreSQL stack or copy credentials between worktrees.
 
+- Check `.devcore/project.conf` and `.devcore/render-map.tsv` first. Follow the [first-time setup](README.md#local-postgresql) only when provisioning this workstation. Keep Redis disabled and leave database creation privileges unchanged.
 - In a fresh worktree, run `devcore-project render` from the repository root to generate its ignored environment files. Run `devcore-project doctor` before database work.
 - Use `devcore-project run dev -- <command>` for development and `devcore-project run test -- <command>` for tests, including test migrations. Never run tests against DEV.
 - Worktrees share the same DEV and TEST databases. Coordinate migrations and concurrent tests with other agents. Get explicit approval for the target and operation before dropping, resetting, or truncating data.
+- If doctor fails, stop database commands and diagnose the reported profile. Verify the host, port, database and role before any destructive operation. Never fall back to DEV when TEST is unavailable.
