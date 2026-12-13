@@ -1,9 +1,14 @@
 defmodule KuraWeb.HealthControllerTest do
   use KuraWeb.ConnCase
 
-  test "only health checks are routed", %{conn: conn} do
+  test "only health and protected reader endpoints are routed", %{conn: conn} do
     assert Enum.map(Phoenix.Router.routes(KuraWeb.Router), &{&1.verb, &1.path}) ==
-             [get: "/health/live", get: "/health/ready"]
+             [
+               get: "/v1/library",
+               post: "/v1/files/:id/download",
+               get: "/health/live",
+               get: "/health/ready"
+             ]
 
     assert json_response(get(conn, "/health/ready"), 200) == %{"status" => "ready"}
   end

@@ -35,6 +35,8 @@ jobs:
       - uses: ./.github/actions/backend-setup
         with:
           mode: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'restore' || 'cold' }}
+      - name: Install publication parsers
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg
       - name: Provision disposable PostgreSQL
         run: bash tools/ci/database.sh provision
       - name: Verify schema lifecycle and run full suite

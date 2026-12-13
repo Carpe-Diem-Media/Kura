@@ -39,7 +39,9 @@ defmodule Kura.LibraryTest do
     )
   end
 
-  defp verify(file), do: update(file, :verify, %{sha256: String.duplicate("a", 64)}, :system)
+  # Seed a lifecycle state without performing external I/O in the domain tests.
+  defp verify(file),
+    do: Ash.update(file, %{sha256: String.duplicate("a", 64)}, action: :verify, authorize?: false)
 
   defp replace(scope, file) do
     Kura.Library.replace_file(scope.id, file.id, "correction", actor: actor(:replace_file))
@@ -115,7 +117,8 @@ defmodule Kura.LibraryTest do
 
   test "rejected uploads are terminal and identity is immutable", %{scope: scope} do
     file = upload(scope, 1)
-    assert {:error, _} = update(file, :verify, %{sha256: "wrong"}, :system)
+    assert {:error, _} = Ash.update(file, %{sha256: "wrong"}, action: :verify, authorize?: false)
+    assert {:error, _} = update(file, :verify, %{sha256: String.duplicate("a", 64)}, :system)
     assert {:ok, rejected} = update(file, :reject, %{}, :system)
     assert {:error, _} = verify(rejected)
     assert {:error, _} = verify(file)
@@ -125,11 +128,9 @@ defmodule Kura.LibraryTest do
     end
 
     assert {:error, _} =
-             update(
-               upload(scope, 2),
-               :verify,
-               %{sha256: String.duplicate("a", 64), version: 9},
-               :system
+             Ash.update(upload(scope, 2), %{sha256: String.duplicate("a", 64), version: 9},
+               action: :verify,
+               authorize?: false
              )
   end
 
@@ -343,6 +344,260 @@ defmodule Kura.LibraryTest do
       event = %VerifiedEvent{source_site: "fixture", wp_user_id: 1, action: :disable}
       Ash.update!(a, %{}, action: :disable, actor: event)
       assert [] = owned(a)
+    end
+  end
+
+  alias Kura.Library.Reader
+  import Phoenix.ConnTest
+  import Plug.Conn, only: [assign: 3, get_resp_header: 2]
+  @endpoint KuraWeb.Endpoint
+
+  defp reader(user), do: assign(build_conn(), :current_user, user)
+
+  defp new_scope(draft, format) do
+    Ash.create!(
+      PublicationScope,
+      %{publication_id: draft.id, key: Atom.to_string(format), format: format},
+      action: :create_scope,
+      actor: actor(:create_scope)
+    )
+  end
+
+  test "complete library groups independent rights, preserves archive and isolates empty libraries",
+       ctx do
+    %{published: publication, current: current} = publish(ctx)
+    a = user(1)
+    b = user(2)
+    audio = new_scope(publication, :mp3)
+    hidden = new_scope(publication, :epub)
+    {:ok, first} = purchase(ctx.scope, a)
+    {:ok, _} = purchase(ctx.scope, a, 2)
+    {:ok, _} = purchase(audio, a, 3)
+    {:ok, _} = update(publication, :archive)
+    conn = get(reader(a), "/v1/library")
+    assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+
+    assert %{
+             "complete" => true,
+             "publications" => [%{"status" => "archived", "scopes" => scopes}]
+           } = json_response(conn, 200)
+
+    assert length(scopes) == 2
+
+    assert Enum.any?(
+             scopes,
+             &(&1["id"] == audio.id and &1["availability"] == "unavailable" and is_nil(&1["file"]))
+           )
+
+    assert Enum.any?(scopes, &(get_in(&1, ["file", "id"]) == current.id))
+
+    for private <- [
+          hidden.id,
+          current.object_key,
+          "wp_order",
+          "object_key",
+          "X-Amz",
+          "source_ref"
+        ],
+        do: refute(conn.resp_body =~ private)
+
+    assert {:ok, %{complete: true, publications: []}} = Reader.snapshot(b)
+    assert {:error, :denied} = Reader.snapshot(%{b | id: Ecto.UUID.generate()})
+    {:ok, _} = update(first, :revoke, evidence(), :integration)
+    assert {:ok, %{publications: [%{scopes: [_, _]}]}} = Reader.snapshot(a)
+    {:ok, _} = update(current, :retire, %{retirement_reason: "withdrawn"})
+    assert {:ok, %{publications: [%{scopes: scopes}]}} = Reader.snapshot(a)
+    assert Enum.all?(scopes, &(&1.availability == :unavailable))
+  end
+
+  test "download checks persisted owner, grant and exact released version", ctx do
+    %{current: current} = publish(ctx)
+    a = user(1)
+    {:ok, grant} = purchase(ctx.scope, a)
+    path = "/v1/files/#{current.id}/download"
+
+    for conn <- [
+          get(build_conn(), "/v1/library?user_id=#{a.id}"),
+          post(build_conn(), path <> "?actor=#{a.id}")
+        ] do
+      assert json_response(conn, 401)
+      assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+    end
+
+    assert json_response(post(reader(user(2)), path), 403)
+    assert {:error, :denied} = Reader.download(nil, current.id)
+    assert {:error, :denied} = Reader.download(a, Ecto.UUID.generate())
+    pending = upload(ctx.scope, 2)
+    assert {:error, :denied} = Reader.download(a, pending.id)
+    {:ok, verified} = verify(pending)
+    assert {:error, :denied} = Reader.download(a, verified.id)
+    {:ok, rejected} = update(upload(ctx.scope, 3), :reject, %{}, :system)
+    assert {:error, :denied} = Reader.download(a, rejected.id)
+    conn = post(reader(a), path)
+    assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+    body = json_response(conn, 200)
+    assert body["id"] == current.id and body["size_bytes"] == current.size_bytes
+    assert body["sha256"] == current.sha256 and body["version"] == 1
+    refute Map.has_key?(body, "object_key")
+    uri = URI.parse(body["url"])
+    assert uri.scheme == "https" and uri.path == "/fixture/" <> current.object_key
+    assert URI.decode_query(uri.query)["X-Amz-Expires"] == "900"
+    {:ok, _} = replace(ctx.scope, verified)
+    assert {:error, :denied} = Reader.download(a, current.id)
+    {:ok, _} = update(grant, :revoke, evidence(), :integration)
+    assert {:error, :denied} = Reader.download(a, verified.id)
+    {:ok, _} = purchase(ctx.scope, a, 2)
+    assert {:ok, _} = Reader.download(a, verified.id)
+    event = %VerifiedEvent{source_site: "fixture", wp_user_id: 1, action: :disable}
+    Ash.update!(a, %{}, action: :disable, actor: event)
+    assert {:error, :denied} = Reader.download(a, verified.id)
+    assert {:error, :denied} = Reader.snapshot(a)
+  end
+
+  defp epub(extra \\ [], ref \\ "c") do
+    entries = [
+      {~c"mimetype", "application/epub+zip"},
+      {~c"META-INF/container.xml",
+       ~s(<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>)},
+      {~c"book.opf",
+       ~s(<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="#{ref}"/></spine></package>)},
+      {~c"c.xhtml", ~s(<html xmlns="http://www.w3.org/1999/xhtml"><body>Fixture</body></html>)}
+    ]
+
+    {:ok, {_, bytes}} =
+      :zip.create(~c"fixture.epub", entries ++ extra, [:memory, {:uncompress, [~c""]}])
+
+    bytes
+  end
+
+  defp object(scope, mime, size, version) do
+    Ash.create!(
+      PublicationFile,
+      %{
+        scope_id: scope.id,
+        version: version,
+        object_key: "#{scope.id}/#{version} a%2F?#",
+        mime_type: mime,
+        size_bytes: size
+      },
+      action: :create_upload,
+      actor: actor(:create_upload)
+    )
+  end
+
+  defp check_object(file, status, bytes) do
+    Req.Test.stub(Kura.Storage.R2, fn conn ->
+      assert conn.method == "GET"
+      assert URI.decode(conn.request_path) == "/fixture/" <> file.object_key
+      Plug.Conn.send_resp(conn, status, bytes)
+    end)
+
+    Kura.Library.verify_object(file.id, actor: actor(:verify_object, :system))
+  end
+
+  test "trusted verification computes length and digest from the exact PDF, EPUB and audio objects",
+       ctx do
+    for {scope, mime, bytes} <- [
+          {ctx.scope, "application/pdf", File.read!("test/fixtures/blank.pdf")},
+          {new_scope(ctx.draft, :mp3), "audio/mpeg", File.read!("test/fixtures/tone.mp3")},
+          {new_scope(ctx.draft, :epub), "application/epub+zip", epub()}
+        ] do
+      file = object(scope, mime, byte_size(bytes), 1)
+
+      assert {:error, _} =
+               Kura.Library.verify_object(file.id,
+                 actor: user(100 + System.unique_integer([:positive]))
+               )
+
+      assert {:ok, %{status: :verified} = verified} = check_object(file, 200, bytes)
+      assert verified.sha256 == Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+      assert {:ok, %{status: :available}} = update(verified, :release)
+    end
+  end
+
+  test "transient errors leave pending, confirmed size, format and unsafe archives reject", ctx do
+    bytes = File.read!("test/fixtures/blank.pdf")
+    file = object(ctx.scope, "application/pdf", byte_size(bytes), 1)
+    assert {:error, _} = check_object(file, 503, "retry")
+    assert Ash.get!(PublicationFile, file.id, actor: actor(:read)).status == :pending
+    assert {:ok, %{status: :verified}} = check_object(file, 200, bytes)
+
+    for {data, size, mime, v} <- [
+          {bytes, 5, "application/pdf", 2},
+          {bytes, 9999, "application/pdf", 3},
+          {"bogus", 5, "application/pdf", 4},
+          {bytes, byte_size(bytes), "audio/mpeg", 5}
+        ] do
+      assert {:ok, %{status: :rejected}} =
+               check_object(object(ctx.scope, mime, size, v), 200, data)
+    end
+
+    scope = new_scope(ctx.draft, :epub)
+
+    for {data, v} <-
+          Enum.with_index(
+            [
+              epub([{~c"../bad", "x"}]),
+              epub([], "missing"),
+              epub([{~c"big.txt", String.duplicate("x", 100_000)}]),
+              "broken"
+            ],
+            1
+          ) do
+      assert {:ok, %{status: :rejected}} =
+               check_object(object(scope, "application/epub+zip", byte_size(data), v), 200, data)
+    end
+  end
+
+  test "offline candidate binds exact rights, account, installation and time, then renews from current grants",
+       ctx do
+    alias Kura.OfflineCandidate
+    %{current: file} = publish(ctx)
+    a = user(1)
+    {:ok, grant} = purchase(ctx.scope, a)
+    {public, private} = :crypto.generate_key(:eddsa, :ed25519)
+    installation = Ecto.UUID.generate()
+    now = 1_800_000_000
+
+    assert {:ok, {payload, signature} = proof} =
+             OfflineCandidate.issue(a, installation, now, private)
+
+    allowed = fn token ->
+      OfflineCandidate.allows?(token, public, a.id, installation, now + 1, file)
+    end
+
+    assert allowed.(proof)
+    refute allowed.({payload <> " ", signature})
+    refute OfflineCandidate.allows?(proof, public, user(2).id, installation, now, file)
+    refute OfflineCandidate.allows?(proof, public, a.id, "other", now, file)
+    refute OfflineCandidate.allows?(proof, public, a.id, installation, now, %{file | version: 2})
+    refute OfflineCandidate.allows?(proof, public, a.id, installation, now + 30 * 86400, file)
+    {:ok, _} = update(grant, :revoke, evidence(), :integration)
+    assert {:ok, renewed} = OfflineCandidate.issue(a, installation, now + 1, private)
+    refute allowed.(renewed)
+  end
+
+  test "signing bounds expiry and preserves literal key bytes" do
+    alias Kura.Storage.R2
+    config = Application.fetch_env!(:kura, :r2)
+    on_exit(fn -> Application.put_env(:kura, :r2, config) end)
+    now = ~U[2026-01-01 00:00:00Z]
+    Application.put_env(:kura, :r2, Keyword.put(config, :ttl, 60))
+    assert {:ok, link} = R2.sign("a/%2F #?", now)
+    uri = URI.parse(link.url)
+    params = URI.decode_query(uri.query)
+    assert uri.path == "/fixture/a/%252F%20%23%3F"
+    assert params["X-Amz-Expires"] == "60" and link.expires_at == DateTime.add(now, 60)
+    assert params["X-Amz-SignedHeaders"] == "host"
+    # Independently computed AWS SigV4 vector for these synthetic inputs.
+    assert params["X-Amz-Signature"] ==
+             "3b02fa8aed49bbb66358702ae02689b8153b5596f237bd7ca6222459aef7b883"
+
+    assert {:error, :unavailable} = R2.sign("a/../b")
+
+    for ttl <- [0, 901] do
+      Application.put_env(:kura, :r2, Keyword.put(config, :ttl, ttl))
+      assert {:error, :unavailable} = R2.sign("object")
     end
   end
 end

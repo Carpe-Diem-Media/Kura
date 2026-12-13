@@ -1,12 +1,12 @@
 # Kura
 
-Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. Only the health endpoints are public. WordPress identity exchange, purchases and private file delivery are deferred.
+Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. Only the health endpoints are public. The reader endpoints require a server-assigned customer. WordPress identity exchange and purchase synchronization remain deferred.
 
 The [standalone Flutter reader lab](app/README.md) runs without this API.
 
 ## Prerequisites
 
-Kura requires Elixir 1.18 or later in the 1.x series. The foundation was built with Elixir and Mix 1.19.3, Erlang/OTP 28.1.1, Hex 2.6.0, Rebar3 3.28.0 and PostgreSQL 18.6. Use PostgreSQL 18 for the UUID checks. The original generators were phx_new 1.8.18 and igniter_new 0.5.35. Existing checkouts only need the build tools, a C compiler for native dependencies and DevCore. [mix.lock](backend/mix.lock) pins the dependency set.
+Kura requires Elixir 1.18 or later in the 1.x series. The foundation was built with Elixir and Mix 1.19.3, Erlang/OTP 28.1.1, Hex 2.6.0, Rebar3 3.28.0 and PostgreSQL 18.6. Use PostgreSQL 18 for the UUID checks. The original generators were phx_new 1.8.18 and igniter_new 0.5.35. Install the build tools, a C compiler, DevCore, Python 3.10+ on Linux, Poppler (pdfinfo) and FFmpeg (ffprobe). Ubuntu packages for file validation are `python3 poppler-utils ffmpeg`. [mix.lock](backend/mix.lock) pins the dependency set.
 
 ## Project documents
 
@@ -41,7 +41,7 @@ Run doctor before database work. DevCore sets `MIX_ENV` and the PostgreSQL conne
 
 ## Application settings
 
-Development reads literal unquoted `KEY=value` lines from `~/.config/kura/.env` (directory mode 0700, file mode 0600). See [.env.example](.env.example). Process variables take precedence. Only `SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET` and `WORDPRESS_SITE_ID` are read. Missing development keys use ephemeral random values. An unset site denies account changes. Never source the file or put DevCore passwords in it.
+Development reads literal unquoted `KEY=value` lines from `~/.config/kura/.env` (directory mode 0700, file mode 0600). See [.env.example](.env.example). Process variables take precedence. The application reads `SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET`, `WORDPRESS_SITE_ID` and the four R2 settings below. Missing development keys use ephemeral random values. An unset site denies account changes. Never source the file or put DevCore passwords in it.
 
 Tests use synthetic settings. Production requires injected `DATABASE_URL`, `PHX_HOST` and both secrets. No customer sign-in strategy or integration is enabled.
 
@@ -75,3 +75,13 @@ KURA-02A can proceed alongside KURA-01. Complete both before the library phase. 
 ## Authentication dependency review
 
 MG-03 ([CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656)) is resolved by AshAuthentication 5.0.0-rc.22 and Assent 0.4.0. The Apple callback fix shipped in Assent 0.3.2. No exception is needed. Authentication strategies remain disabled. Run `python3 tools/ci/hex_security_audit.py` from the root again before activating authentication in KURA-03.
+
+## Owned library and private downloads
+
+`GET /v1/library` returns a complete snapshot grouped by publication. A successful empty array clears prior rights. Keep the last valid snapshot on failed reads. An unavailable scope has no downloadable file. `POST /v1/files/:id/download` checks the exact current version and returns its ID, version, MIME type, byte count, SHA-256, URL and expiry. Both endpoints require a trusted `current_user` assign. Only tests supply it in this slice. Neither endpoint accepts identity from HTTP parameters.
+
+For an approved private development bucket, set `R2_ENDPOINT` to the HTTPS account endpoint without a trailing slash, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the private development file. Use bucket-scoped object read credentials and immutable keys. Never overwrite a verified object. The process variable `R2_URL_TTL_SECONDS` accepts 1 through 900 seconds and defaults to 900. Anyone holding the URL can reuse it until expiry. Keep URLs out of logs. Tests use synthetic credentials and a local Req stub.
+
+A system actor calls `Kura.Library.verify_object/2` before operator release. The verifier streams the object to a private temporary directory, checks the expected length and format, and hashes the bytes. Provider failures leave the file pending. The fixture limits are 128 MiB per object, 4,096 EPUB entries, 32 MiB per entry, 256 MiB expanded, 200-fold compression and 1 MiB for each manifest or container XML file. These limits need catalogue approval. Validation checks structure and decodability, without certifying full publication conformance.
+
+For provider acceptance, use synthetic files in an explicitly authorized private test bucket. Check unsigned denial, verify the object, then compare a signed GET and two resumed 206 byte ranges with the original bytes and digest. Check denial after expiry. Record only sanitized results. The test-only Ed25519 snapshot exercises a renewable 30-day candidate. Production expiry, permanent purchases, clock behavior and rights-based file protection await owner approval.

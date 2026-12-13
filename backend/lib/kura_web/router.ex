@@ -5,6 +5,12 @@ defmodule KuraWeb.Router do
     plug :accepts, ["json"]
   end
 
+  scope "/v1", KuraWeb do
+    pipe_through :api
+    get "/library", ReaderController, :library
+    post "/files/:id/download", ReaderController, :download
+  end
+
   scope "/health", KuraWeb do
     pipe_through :api
     get "/live", HealthController, :live

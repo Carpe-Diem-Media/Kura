@@ -10,6 +10,8 @@ defmodule Kura.Library do
     end
 
     resource Kura.Library.PublicationFile do
+      define :verify_object, args: [:file_id]
+      define :authorize_download, args: [:file_id]
       define :replace_file, args: [:scope_id, :replacement_id, :reason]
     end
 
