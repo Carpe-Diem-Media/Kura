@@ -30,6 +30,7 @@ if config_env() == :dev do
             "TOKEN_SIGNING_SECRET",
             "WORDPRESS_SITE_ID",
             "KURA_IDENTITY_KEY",
+            "KURA_MAPPING_KEY",
             "KURA_WP_ORIGIN",
             "KURA_CALLBACK",
             "R2_ENDPOINT",
@@ -53,6 +54,8 @@ if config_env() == :dev do
     secret_access_key: get.("R2_SECRET_ACCESS_KEY"),
     ttl: String.to_integer(System.get_env("R2_URL_TTL_SECONDS", "900"))
 
+  config :kura, :mapping_key, get.("KURA_MAPPING_KEY")
+
   config :kura, :identity, %{
     key: get.("KURA_IDENTITY_KEY"),
     origin: get.("KURA_WP_ORIGIN"),
@@ -69,6 +72,8 @@ if config_env() == :dev do
 end
 
 if config_env() == :test do
+  config :kura, :mapping_key, Base.url_encode64(:crypto.strong_rand_bytes(32))
+
   config :kura, :identity, %{
     key: Base.url_encode64(:crypto.strong_rand_bytes(32)),
     origin: "https://wp.invalid",
@@ -85,6 +90,8 @@ if config_env() == :test do
 end
 
 if config_env() == :prod do
+  config :kura, :mapping_key, System.get_env("KURA_MAPPING_KEY")
+
   config :kura, :r2,
     endpoint: System.get_env("R2_ENDPOINT"),
     bucket: System.get_env("R2_BUCKET"),

@@ -17,5 +17,12 @@ for attempt in {1..60}; do
   if docker exec "$db" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; then break; fi
   sleep 1
 done
+if [[ ${1:-} == woo ]]; then
+  test -f "${KURA_WOO_DIR:?Set KURA_WOO_DIR to the extracted WooCommerce 11.3.1 directory}/woocommerce.php"
+  docker run --rm --network "container:$db" -v "$PWD:/proof:ro" -w /usr/src/wordpress \
+    -v "$KURA_WOO_DIR:/usr/src/wordpress/wp-content/plugins/woocommerce:ro" \
+    wordpress:7.2-php8.5-apache bash -ec "php /proof/tests/woo.php install && php /proof/tests/woo.php test"
+  exit
+fi
 docker run --rm -i --network "container:$db" -v "$PWD:/proof:ro" -w /usr/src/wordpress \
   wordpress:6.8.3-php8.2-apache php /proof/tests/proof.php

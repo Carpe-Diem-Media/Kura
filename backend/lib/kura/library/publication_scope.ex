@@ -52,6 +52,7 @@ defmodule Kura.Library.PublicationScope do
     belongs_to :publication, Kura.Library.Publication, allow_nil?: false
     has_many :files, Kura.Library.PublicationFile, destination_attribute: :scope_id
     has_many :entitlements, Kura.Library.Entitlement, destination_attribute: :scope_id
+    has_many :product_mappings, Kura.Integrations.ProductMapping, destination_attribute: :scope_id
   end
 
   identities do

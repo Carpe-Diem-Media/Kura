@@ -39,7 +39,7 @@ R2: evaluate maintained SigV4 presigner (e.g. ExAws S3 with required dependencie
 
 ## 3. Domain/resource map
 
-Ten baseline persistent Ash resources (including framework-managed Token), plus Oban's own migration tables; not ten custom infrastructure systems. The previous eight-resource candidate is refined by removing duplicate Session, adding Token, making scope a real FK target, and adding a narrow append-only audit. Optional refresh-specific persistence is gated, not silently installed.
+The baseline includes eleven persistent Ash resources and Oban’s own tables. MappingRevision preserves full approvals, including withdrawals that leave no active mapping rows. Optional refresh persistence requires separate approval.
 
 | Domain | Resource | Table | Phase |
 |---|---|---|---|
@@ -51,6 +51,7 @@ Ten baseline persistent Ash resources (including framework-managed Token), plus 
 | Kura.Library | Entitlement | entitlements | 02B |
 | Kura.Library | EntitlementChange | entitlement_changes | 02B |
 | Kura.Integrations | ProductMapping | product_mappings | 03 |
+| Kura.Integrations | MappingRevision | mapping_revisions | 03 |
 | Kura.Integrations | OrderSync | order_syncs | 03 |
 | Kura.Integrations | IntegrationEvent | integration_events | 03 |
 
@@ -70,6 +71,7 @@ Notation: `!` = required/non-null; `?` = nullable. `uuid` = PostgreSQL native UU
 | Entitlement | user_id uuid!, scope_id uuid!, source_site text!, source_kind purchase/manual/free!, source_ref text!, wp_order_id bigint?, wp_order_item_id bigint?, status active/revoked!, granted_at time!, revoked_at time?, revocation_reason text?, operator_block boolean! default false |
 | EntitlementChange | entitlement_id uuid!, kind grant/revoke/restore/correct_owner!, actor_kind integration/operator/system!, actor_ref text!, reason text!, correlation_ref text!, old_user_id uuid?, new_user_id uuid!, old_status active/revoked?, new_status active/revoked! |
 | ProductMapping | source_site text!, wp_product_id bigint!, wp_variation_id bigint! default 0, scope_id uuid!, status active/inactive! |
+| MappingRevision | source_site text!, wp_product_id bigint!, wp_variation_id bigint!, revision bigint!, scope_ids uuid[]!, operator text!, reason text!, inserted_at timestamp! |
 | OrderSync | source_site text!, wp_order_id bigint!, last_snapshot_hash text?, last_synced_at time? |
 | IntegrationEvent | source_site text!, external_event_id text!, event_type text!, wp_order_id bigint!, payload_hash text!, status received/retryable/applied/rejected/exhausted!, attempt_count integer! default 0, last_error_code text?, processed_at time?, replay_of_id uuid? self FK |
 
@@ -88,6 +90,7 @@ Use `migration_types wp_user_id: :bigint` (and equivalent per resource) in AshPo
 | publication_files | `(object_key)`, `(scope_id, version)`; partial unique `(scope_id) WHERE status = 'available'` | version/size positive, hash/verification time when verified or previously available, terminal timestamps; scope FK |
 | entitlements | `(source_site, source_kind, source_ref, scope_id)` | user/scope FKs; index `(user_id,status,scope_id)`; index `(source_site,wp_order_id)`; purchase requires both positive order/item IDs; other source kinds do not pretend to be orders; revoked requires reason/time |
 | entitlement_changes | PK | entitlement, old/new user FKs; index `(entitlement_id,inserted_at)`; immutable, no update/destroy actions |
+| mapping_revisions | `(source_site,wp_product_id,wp_variation_id,revision)` | Immutable full scope ID array, positive revision, operator, reason and insertion time. |
 | product_mappings | `(source_site,wp_product_id,wp_variation_id,scope_id)` | product >0; variation >=0; index lookup by site/product/variation/status |
 | order_syncs | `(source_site,wp_order_id)` | positive order ID; lock row initialized without resetting existing metadata |
 | integration_events | `(source_site,external_event_id)` | order >0, attempts >=0, hash nonblank, status; index `(status,inserted_at)` and `(source_site,wp_order_id)`; replay_of FK; terminal processed time |
@@ -127,7 +130,7 @@ AshStateMachine extension on User, Publication, PublicationFile, Entitlement, Pr
 | Entitlement | restore: revoked → active | Explicit verified correction, clear block only by authorized operator; audit; old event cannot restore |
 | Entitlement | correct_owner (same state) | Verified approved ownership transfer, matching source site, lock source/grant, audit old/new user and invalidate old effective access; no ordinary reconciliation reassignment |
 | EntitlementChange | record_change | Internal only within grant transaction; append-only; no status lifecycle |
-| ProductMapping | create_mapping → active; deactivate: active → inactive; reactivate: inactive → active | Operator, existing published scope and exact product/variation; purchased scope snapshot immutable |
+| ProductMapping | create_mapping → active; deactivate: active → inactive; reactivate: inactive → active | Only through operator replace_offer. Lock the offer, check the expected revision and lock published parents for the selected scopes. Record the full revision in the same transaction. Keep submitted scope snapshots immutable. |
 | OrderSync | ensure_order, record_applied | Only verified integration/worker; upsert identity without resetting metadata; lock before canonical read; metadata updates atomically with grants/event |
 | IntegrationEvent | receive → received | Valid raw HMAC, source/event/order, payload hash; idempotent receipt; conflicting reuse rejected without mutating original |
 | IntegrationEvent | apply: received/retryable → applied | Latest authoritative snapshot under per-order serialization; transaction commits grants, audit, order metadata and applied status together |

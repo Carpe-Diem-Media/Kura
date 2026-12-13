@@ -53,7 +53,7 @@ Pin exact tested dependencies in lockfiles. Do not blindly install a package mer
 
 Use UUIDv7 for new internal entity primary keys (native PostgreSQL `uuid`), UTC microsecond timestamps, foreign keys, transactional writes and ordinary typed fields. Use explicit PostgreSQL bigint storage for WordPress identifiers, file sizes and order revisions; verify generated SQL column types and positive/nonnegative bounds as applicable. Restrict destructive foreign-key cascades on ownership and integration history. Keep WordPress IDs namespaced by an immutable source-site identifier. No need for public order references, a tenancy framework or a custom identifier protocol. A source-site namespace prevents collisions even if the current deployment uses only one store.
 
-### 2.1 Implementation baseline: three domains, ten resources
+### 2.1 Implementation baseline: three domains, eleven resources
 
 The detailed field inventory, identities, checks, lifecycle/action catalogue and scaffold commands are in [KURA-BOOT-001 v0.3.0](KURA-BACKEND-BOOTSTRAP-v0.3.0.md). This replaces the previous eight-resource candidate. No additional scopes or tables without a demonstrated need.
 
@@ -67,6 +67,7 @@ The detailed field inventory, identities, checks, lifecycle/action catalogue and
 | `Kura.Library` | `Entitlement` / `entitlements` | User + scope + immutable source grant; operator block and revocation. |
 | `Kura.Library` | `EntitlementChange` / `entitlement_changes` | Narrow append-only grant/revoke/restore/owner correction audit. |
 | `Kura.Integrations` | `ProductMapping` / `product_mappings` | Exact WooCommerce product/variation to scope; bundles as rows. |
+| `Kura.Integrations` | `MappingRevision` / `mapping_revisions` | Immutable approval and recovery history for the complete offer, including withdrawals. |
 | `Kura.Integrations` | `OrderSync` / `order_syncs` | Unique source order, serialized canonical read and last applied snapshot. |
 | `Kura.Integrations` | `IntegrationEvent` / `integration_events` | Durable receipt, hash, status, retries, replay reference. |
 
@@ -193,12 +194,25 @@ See KURA-BOOT-001 for job configuration, actor policies, lifecycle and failure t
 
 Use a native WordPress admin menu with a narrowly scoped capability and CSRF nonce checks. The plugin is a UI to the reader API for publication records, mappings, grants and integration status; avoid maintaining two editable authoritative publication catalogues. Admin actions include create/edit publication, upload/verify file, publish/archive, map exact WooCommerce product/variation scopes, inspect failed sync, retry/reconcile and grant/revoke with reason. No arbitrary R2 object path or URL from a customer is trusted. Log operator, action, affected IDs, reason and timestamp. No unreviewed changes to orders or payments.
 
+#### KURA-03B approval and submission
+
+Kura Connect checks the mapping capability, offer-specific nonce and WooCommerce product relationships. It signs the exact JSON body of `POST /v1/staff/offer` with HMAC-SHA256 in `X-Kura-Mapping`. The dedicated key authenticates the configured shop and its staff assertion. Kura checks the site and a 60-second timestamp window, then scopes the operator to inspection or replacement. A reader token cannot authorize either action.
+
+Kura serializes changes per site, product and variation. Replacement requires the current base revision, a reason and the complete set of published scopes. One transaction changes the rows and appends the next revision with its operator, timestamp and sorted scope IDs. An empty set withdraws the offer. Revision zero means no approval.
+
+Checkout uses the last complete revision written to the local InnoDB row for that exact offer. The local write makes the revision effective. A delayed older response cannot replace it. A timeout leaves the previous local bundle effective, or an unconfirmed marker for a first attempt. Compare revisions and retry from Kura's approved set. Withdraw and confirm locally before archiving. Archive alone does not rewrite the local projection or past purchases.
+
+WooCommerce 11.3.1 classic checkout creates or resumes an order in `includes/class-wc-checkout.php` (419–446, 497–536) before payment (1604). Mark new orders at `woocommerce_checkout_create_order` and capture on `woocommerce_checkout_order_created`. Blocks prepares the draft in `src/StoreApi/Routes/V1/Checkout.php` (842–906), moves it to pending and fires `woocommerce_store_api_checkout_order_processed` before payment (719–755). Only a draft prepared in the same request qualifies for first capture. `CheckoutOrder.php` (204–216) also fires the processed action for existing orders.
+
+The private line metadata records site, order, product, variation, quantity, revision, state and sold scope IDs. Quantity does not multiply rights. An order copy preserves the submitted set when WooCommerce rebuilds lines (classic resume or `OrderController::update_line_items_from_cart`). Only matching product, variation and quantity sets can reuse it. Never consult current mappings to fill historical gaps. An ordinary physical simple product or variation with no mapping history is non-reader. Missing digital mappings, withdrawals, unsupported products, conflicting evidence and manual, REST or older orders without capture require review. Review never blocks checkout or grants access.
+
 ## 6. API contract — minimum surface
 
 The following routes are proposed names for KURA-02/03, not a requirement for an API-generation framework. Use JSON, HTTPS, explicit error codes and a request correlation ID. Private responses use `Cache-Control: no-store`; do not let public Cloudflare caching serve one user's library to another. Never expose WooCommerce credentials or permanent object URLs.
 
 | Method and path | Actor | Responsibility |
 |---|---|---|
+| POST /v1/staff/offer | Signed WordPress operator | Inspect or replace one exact offer at an expected revision. |
 | `POST /v1/auth/start` | Native app | Bind a browser transaction to an S256 challenge. |
 | `POST /v1/auth/exchange` | Native app | Redeem verified code and PKCE verifier; issue session. |
 | `POST /v1/auth/refresh` (conditional) | Native app | Only if the KURA-03 silent rotating refresh design is approved; otherwise not exposed. |

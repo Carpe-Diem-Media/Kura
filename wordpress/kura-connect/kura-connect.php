@@ -1,13 +1,21 @@
 <?php
 /**
  * Plugin Name: Kura Connect
- * Description: Single-client browser sign-in for the Kura reader.
- * Version: 0.1.0
+ * Description: Kura reader sign-in, WooCommerce offer mapping and purchased scopes.
+ * Version: 0.2.0
  * Requires PHP: 8.2
  */
 namespace Kura\Connect;
 
 defined('ABSPATH') || exit;
+require_once __DIR__ . '/offers.php';
+require_once __DIR__ . '/purchases.php';
+
+add_action('before_woocommerce_init', static function () {
+    if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {
+        \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__, true);
+    }
+});
 
 function table(): string {
     global $wpdb;
@@ -17,6 +25,7 @@ function table(): string {
 function install(): void {
     global $wpdb;
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+    install_offers();
     $table = table();
     dbDelta("CREATE TABLE $table (
         digest binary(32) NOT NULL,

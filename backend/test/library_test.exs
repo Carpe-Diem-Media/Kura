@@ -693,4 +693,73 @@ defmodule Kura.LibraryTest do
       assert {:error, :unavailable} = R2.sign("object")
     end
   end
+
+  defp mapping(args, actor) do
+    Kura.Integrations.ProductMapping
+    |> Ash.ActionInput.for_action(actor.action, args, actor: actor)
+    |> Ash.run_action()
+  end
+
+  test "approval replaces the exact offer atomically and retains historical rights",
+       %{draft: draft, scope: scope} = fixture do
+    alias Kura.Integrations.{MappingRevision, ProductMapping}
+
+    other =
+      Ash.create!(PublicationScope, %{publication_id: draft.id, key: "audio", format: :mp3},
+        action: :create_scope,
+        actor: actor(:create_scope)
+      )
+
+    key = %{wp_product_id: 5_000_000_000, wp_variation_id: 0}
+
+    args =
+      Map.merge(key, %{expected_revision: 0, reason: "bundle", scope_ids: [scope.id, other.id]})
+
+    operator = actor(:replace_offer)
+    assert {:error, _} = mapping(args, operator)
+    %{published: publication} = publish(fixture)
+    assert {:error, _} = mapping(args, %{operator | source_site: "foreign"})
+    assert {:error, _} = mapping(args, %{operator | kind: :integration})
+    assert {:error, _} = mapping(%{args | reason: " "}, operator)
+    assert {:error, _} = mapping(%{args | wp_product_id: 0}, operator)
+    assert {:error, _} = mapping(%{args | wp_variation_id: -1}, operator)
+    assert {:ok, %{revision: 1, scope_ids: sold}} = mapping(args, operator)
+    assert sold == Enum.sort(args.scope_ids)
+    assert {:error, _} = mapping(args, operator)
+
+    assert {:ok, %{revision: 0, scope_ids: []}} =
+             mapping(%{key | wp_variation_id: 7}, actor(:inspect_offer))
+
+    assert {:ok, _} = mapping(%{args | wp_variation_id: 7, scope_ids: [other.id]}, operator)
+
+    assert {:error, _} =
+             mapping(
+               %{args | expected_revision: 1, scope_ids: [scope.id, Ash.UUID.generate()]},
+               operator
+             )
+
+    assert {:ok, %{revision: 1, scope_ids: ^sold}} = mapping(key, actor(:inspect_offer))
+    assert {:ok, _} = mapping(%{args | expected_revision: 1, scope_ids: [scope.id]}, operator)
+    rows = Ash.read!(ProductMapping, actor: actor(:read))
+    assert length(rows) == 3
+    assert [inactive] = Enum.filter(rows, &(&1.status == :inactive))
+    assert inactive.scope_id == other.id and inactive.wp_variation_id == 0
+    assert {:error, _} = Ash.update(inactive, %{}, action: :reactivate, actor: actor(:reactivate))
+    assert {:ok, %{revision: 3}} = mapping(%{args | expected_revision: 2}, operator)
+    assert Enum.all?(Ash.read!(ProductMapping, actor: actor(:read)), &(&1.status == :active))
+    assert {:ok, _} = update(publication, :archive)
+
+    assert {:ok, %{scope_ids: [], revision: 4}} =
+             mapping(%{args | expected_revision: 3, scope_ids: []}, operator)
+
+    assert {:error, _} = mapping(%{args | expected_revision: 4}, operator)
+
+    assert Enum.any?(
+             Ash.read!(MappingRevision, actor: actor(:read)),
+             &(&1.revision == 1 and &1.scope_ids == sold and &1.operator == "fixture" and
+                 &1.reason == "bundle")
+           )
+
+    assert {:ok, _} = purchase(scope, user(60))
+  end
 end
