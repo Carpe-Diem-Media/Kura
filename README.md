@@ -1,10 +1,10 @@
 # Kura
 
-Kura is the planned Elixir backend for a Flutter reader app.
+Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. Only the health endpoints are public. WordPress identity exchange, purchases and private file delivery are deferred.
 
-Phoenix will expose the API to Flutter. Ash will define the domain resources, actions, and access policies. AshPostgres will persist application data in PostgreSQL. WooCommerce will handle purchases, and Cloudflare R2 will store reader content.
+## Prerequisites
 
-The repository contains design drafts, a bootstrap script and local database configuration. The Phoenix application has not been generated. There is no server or application test suite to run yet.
+The foundation was built with Elixir and Mix 1.19.3, Erlang/OTP 28.1.1, Hex 2.6.0, Rebar3 3.28.0 and PostgreSQL 18.6. Use PostgreSQL 18 for the UUID checks. The original generators were phx_new 1.8.18 and igniter_new 0.5.35. Existing checkouts only need the build tools, a C compiler for native dependencies and DevCore. [mix.lock](backend/mix.lock) pins the dependency set.
 
 ## Project documents
 
@@ -39,25 +39,33 @@ Run doctor before database work. DevCore sets `MIX_ENV` and the PostgreSQL conne
 
 ## Application settings
 
-Keep development settings in `~/.config/kura/.env` with directory permissions `0700` and file permissions `0600`. This file is shared across worktrees. The application does not load it yet. DevCore manages database passwords separately.
+Development reads literal unquoted `KEY=value` lines from `~/.config/kura/.env` (directory mode 0700, file mode 0600). See [.env.example](.env.example). Process variables take precedence. Only `SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET` and `WORDPRESS_SITE_ID` are read. Missing development keys use ephemeral random values. An unset site denies account changes. Never source the file or put DevCore passwords in it.
 
-| Purpose | Planned development variables |
-| --- | --- |
-| Phoenix | `SECRET_KEY_BASE` |
-| WordPress order verification | `WORDPRESS_BASE_URL`, `WORDPRESS_SITE_ID`, `WORDPRESS_ORDER_READ_TOKEN` |
-| WooCommerce notifications | `WOOCOMMERCE_WEBHOOK_SECRET` |
-| Private R2 development bucket | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` |
+Tests use synthetic settings. Production requires injected `DATABASE_URL`, `PHX_HOST` and both secrets. No customer sign-in strategy or integration is enabled.
 
-Use separate secrets for order reads and webhook signatures. Use read-only R2 credentials for downloads. Leave unknown provider values empty. Keep live passwords and production credentials out of this file.
+## Run the backend
 
-## Backend bootstrap
-
-To inspect the [bootstrap script](docs/kura-bootstrap-v0.3.0.sh) without generating files, run the help command.
+From the root, after DevCore setup and a successful doctor check, run the following commands.
 
 ```bash
-bash docs/kura-bootstrap-v0.3.0.sh --help
+devcore-project run dev -- bash -c 'cd backend && mix deps.get --check-locked && mix compile --warnings-as-errors'
+devcore-project run dev -- bash -c 'cd backend && mix ash.migrate'
+devcore-project run dev -- bash -c 'cd backend && mix phx.server'
 ```
 
-KURA-01 checks reader and content protection feasibility. Only start `foundation` (KURA-02A) in parallel with separate authorization. Complete both prerequisites before `library` (KURA-02B). Reserve `integration` (KURA-03) for after library and R2 verification.
+Open `http://127.0.0.1:4015/health/live` or `/health/ready`. Override the port with `PORT`. Readiness returns 503 if the repository cannot query PostgreSQL.
 
-Run only the authorized phase from the repository root. Each phase generates files once. Review the output and complete the checks in the bootstrap guide before proceeding. The script does not apply migrations or deploy the application.
+## Verify and change the schema
+
+```bash
+devcore-project run test -- bash -c 'cd backend && mix format --check-formatted && mix compile --warnings-as-errors'
+devcore-project run test -- bash -c 'cd backend && mix ash.codegen --check && mix ash.migrate && mix test'
+```
+
+DevCore provisions both databases. CI uses `mix ash_postgres.create` on its isolated PostgreSQL service. For schema changes, run `mix ash.codegen change_name --dry-run` then `mix ash.codegen change_name` in the same DEV wrapper. Review migrations and snapshots together before applying them. Never reset a shared database.
+
+## Bootstrap history
+
+The [script](docs/kura-bootstrap-v0.3.0.sh) generates each phase once. Do not rerun foundation in this checkout. Install generator archives separately before a fresh bootstrap. Igniter handles dependency installation and accepts the reviewed installer prompts with `--yes`. Req has no dedicated installer task.
+
+KURA-02A can proceed alongside KURA-01. Complete both before the library phase. Reserve integration for KURA-03 after library and R2 verification.

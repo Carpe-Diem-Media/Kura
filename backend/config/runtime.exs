@@ -1,0 +1,66 @@
+import Config
+
+if config_env() in [:dev, :test] do
+  {database, port} =
+    if config_env() == :test, do: {"kura_test", "55433"}, else: {"kura_dev", "55432"}
+
+  unless System.get_env("PGHOST") == "127.0.0.1" and System.get_env("PGPORT") == port and
+           System.get_env("PGUSER") == database and System.get_env("PGDATABASE") == database do
+    raise "Run Mix through the matching Kura DevCore profile"
+  end
+
+  config :kura, Kura.Repo,
+    hostname: "127.0.0.1",
+    port: String.to_integer(port),
+    database: database,
+    username: database,
+    password: System.fetch_env!("PGPASSWORD")
+end
+
+if config_env() == :dev do
+  # Accept only literal KEY=value entries. Never evaluate shell expressions.
+  path = Path.expand("~/.config/kura/.env")
+
+  settings =
+    if File.exists?(path) do
+      for line <- File.stream!(path),
+          [key, value] <- [String.split(String.trim(line), "=", parts: 2)],
+          key in ["SECRET_KEY_BASE", "TOKEN_SIGNING_SECRET", "WORDPRESS_SITE_ID"],
+          value != "",
+          into: %{},
+          do: {key, value}
+    else
+      %{}
+    end
+
+  get = fn key -> System.get_env(key) || settings[key] end
+  ephemeral = fn -> Base.encode64(:crypto.strong_rand_bytes(64)) end
+  config :kura, KuraWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4015"))]
+  config :kura, KuraWeb.Endpoint, secret_key_base: get.("SECRET_KEY_BASE") || ephemeral.()
+
+  config :kura,
+    token_signing_secret: get.("TOKEN_SIGNING_SECRET") || ephemeral.(),
+    source_site: get.("WORDPRESS_SITE_ID")
+end
+
+if config_env() == :test do
+  config :kura,
+    source_site: "fixture",
+    token_signing_secret: Base.encode64(:crypto.strong_rand_bytes(64))
+
+  config :kura, KuraWeb.Endpoint, secret_key_base: Base.encode64(:crypto.strong_rand_bytes(64))
+end
+
+if config_env() == :prod do
+  config :kura, Kura.Repo, url: System.fetch_env!("DATABASE_URL"), ssl: true
+
+  config :kura,
+    token_signing_secret: System.fetch_env!("TOKEN_SIGNING_SECRET"),
+    source_site: System.get_env("WORDPRESS_SITE_ID")
+
+  config :kura, KuraWeb.Endpoint,
+    url: [host: System.fetch_env!("PHX_HOST"), port: 443, scheme: "https"],
+    http: [ip: {0, 0, 0, 0}, port: String.to_integer(System.get_env("PORT", "4000"))],
+    server: true,
+    secret_key_base: System.fetch_env!("SECRET_KEY_BASE")
+end

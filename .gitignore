@@ -1,2 +1,6 @@
 /.env.dev.local
 /.env.test.local
+
+.env
+.env.*
+!.env.example

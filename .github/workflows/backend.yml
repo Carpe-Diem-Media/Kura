@@ -1,0 +1,41 @@
+name: Backend
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: kura_test
+          POSTGRES_PASSWORD: synthetic-ci
+          POSTGRES_DB: postgres
+        ports: ['55433:5432']
+        options: >-
+          --health-cmd "pg_isready -U kura_test -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MIX_ENV: test
+      PGUSER: kura_test
+      PGDATABASE: kura_test
+      PGPASSWORD: synthetic-ci
+      PGHOST: 127.0.0.1
+      PGPORT: '55433'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '28.1.1'
+          elixir-version: '1.19.3'
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix ash.codegen --check
+      - run: mix ash_postgres.create
+      - run: mix ash.migrate
+      - run: mix test

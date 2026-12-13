@@ -19,25 +19,22 @@ command -v mix >/dev/null || { echo 'Install a supported Elixir/OTP toolchain fi
 if [ "$phase" = foundation ]; then
   [ ! -e backend ] || { echo 'backend exists; refusing to overwrite.' >&2; exit 1; }
   elixir --version
-  mix local.hex --force
-  mix local.rebar --force
-  # Verified published Phoenix version. Inspect the resolved archive version.
-  mix archive.install hex phx_new 1.8.18 --force
-  mix archive.install hex igniter_new --force
+  # Prerequisites: Hex, Rebar, phx_new and igniter_new (versions in README).
+  mix archive
   mix igniter.new backend --with phx.new \
-    --with-args="--app kura --module Kura --database postgres --no-html --no-assets --no-live --no-mailer --no-dashboard --no-gettext --no-agents-md" \
-    --install ash,ash_postgres,ash_phoenix --no-git
+    --with-args="--app kura --module Kura --database postgres --no-html --no-assets --no-live --no-mailer --no-dashboard --no-gettext --no-agents-md --no-install" \
+    --install ash,ash_postgres,ash_phoenix --no-git --yes
   cd backend
   # Auth installer creates Accounts.User and Accounts.Token; do not regenerate them.
   # No --auth-strategy flag: intentionally no password, magic link or social login.
-  mix igniter.install ash_authentication --accounts Kura.Accounts \
+  mix igniter.install ash_authentication --yes --accounts Kura.Accounts \
     --user Kura.Accounts.User --token Kura.Accounts.Token
-  mix igniter.install ash_state_machine
-  mix igniter.install ash_oban
+  mix igniter.install ash_state_machine --yes
+  mix igniter.install ash_oban --yes
   # The HTTP client is a candidate shared by the WP and storage adapters.
-  mix igniter.install req
-  mix ash.gen.domain Kura.Library
-  mix ash.gen.domain Kura.Integrations
+  mix igniter.install req --yes
+  mix ash.gen.domain Kura.Library --yes
+  mix ash.gen.domain Kura.Integrations --yes
   mix deps.get
   mix deps.tree
   printf '\n%s\n' 'STOP: review installer changes, dependency compatibility, User identity, Token, policies, Repo, config and migrations. No DB changes were requested by this script; inspect installer prompts and any generated migration before use.'
