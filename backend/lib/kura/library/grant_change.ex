@@ -69,10 +69,13 @@ defmodule Kura.Library.GrantChange do
   defp check_owner(cs, actor) do
     id = Changeset.get_attribute(cs, :user_id)
 
+    manual? = cs.action.name == :grant_manual
+
     owner =
       Ash.Query.filter(
         Kura.Accounts.User,
-        id == ^id and source_site == ^actor.source_site and status == :active
+        id == ^id and status == :active and
+          (source_site == ^actor.source_site or (^manual? and is_nil(source_site)))
       )
 
     if Ash.exists?(owner, authorize?: false),
