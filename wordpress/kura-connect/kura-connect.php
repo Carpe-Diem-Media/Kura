@@ -69,8 +69,16 @@ function sign(string $purpose, string $data): string {
     return encode(hash_hmac('sha256', "$purpose.$data", KURA_IDENTITY_KEY, true));
 }
 
-function binding(string $email, \WP_User $user, string $sessions): string {
-    return hash_hmac('sha256', $email . ':' . $user->ID . ':' . $user->user_pass . ':' . $sessions, KURA_IDENTITY_KEY);
+function binding(string $email, \WP_User $user, string $sessions): ?string {
+    // Account notifications can lag behind the store. A later reactivation
+    // must not make a claim from an earlier security revision usable again.
+    $account = snapshot_account($user->ID);
+    $revision = $account['security_revision'] ?? null;
+    if (($account['wp_user_id'] ?? null) !== $user->ID || ($account['access'] ?? null) !== 'active'
+        || !is_int($revision) || $revision < 1) {
+        return null;
+    }
+    return hash_hmac('sha256', $email . ':' . $user->ID . ':' . $user->user_pass . ':' . $sessions . ':' . $revision, KURA_IDENTITY_KEY);
 }
 
 function issue(string $email): ?string {
@@ -95,6 +103,8 @@ function issue(string $email): ?string {
         return null;
     }
     $snapshot = hash('sha256', maybe_serialize($sessions));
+    $binding = binding($email, $user, $snapshot);
+    if ($binding === null) return null;
     $code = encode(random_bytes(32));
     $table = table();
     $wpdb->query("DELETE FROM $table WHERE expires <= UNIX_TIMESTAMP() LIMIT 100");
@@ -104,7 +114,7 @@ function issue(string $email): ?string {
          FROM $wpdb->usermeta
          WHERE user_id=%d AND meta_key='session_tokens' AND SHA2(meta_value,256)=%s
          AND UNIX_TIMESTAMP()<%d",
-        hash('sha256', $code), binding($email, $user, $snapshot), $expiration,
+        hash('sha256', $code), $binding, $expiration,
         $user->ID, $snapshot, $expiration
     ));
     return $count === 1 ? $code : null;
@@ -162,6 +172,8 @@ function consume(array $input): ?int {
     if (!$user) {
         return null;
     }
+    $binding = binding($email, $user, $candidate->snapshot);
+    if ($binding === null) return null;
     // The read only identifies a candidate. Recheck current credentials and
     // expiry in the winning statement, even if WP's user cache was stale.
     $count = $wpdb->query($wpdb->prepare(
@@ -170,7 +182,7 @@ function consume(array $input): ?int {
          WHERE m.meta_key='session_tokens' AND SHA2(m.meta_value,256)=%s
          AND c.digest=UNHEX(%s) AND c.binding=UNHEX(%s) AND c.user_id=%d
          AND c.expires>UNIX_TIMESTAMP() AND u.user_status=0 AND SHA2(u.user_pass,256)=%s",
-        $candidate->snapshot, $digest, binding($email, $user, $candidate->snapshot), $id, hash('sha256', $user->user_pass)
+        $candidate->snapshot, $digest, $binding, $id, hash('sha256', $user->user_pass)
     ));
     if ($count !== 1) return null;
     remember_reader((int) $id);

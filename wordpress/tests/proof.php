@@ -21,6 +21,10 @@ define('WP_INSTALLING', true);
 define('WP_HTTP_BLOCK_EXTERNAL', true);
 define('DISABLE_WP_CRON', true);
 define('KURA_SITE', 'fixture');
+define('WP_ENVIRONMENT_TYPE', 'local');
+define('KURA_TEST_FIXTURE', true);
+define('KURA_API_ORIGIN', 'https://kura.invalid');
+require __DIR__ . '/fixture-authority.php';
 define('KURA_WP_ORIGIN', 'https://wp.invalid');
 if (!isset($argv[1])) {
     $start = json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR);
@@ -93,6 +97,21 @@ function fresh_browser() {
     check(wp_validate_auth_cookie('', 'logged_in') === 1, 'fresh browser cookie');
 }
 fresh_browser();
+check(issue($email) === null, 'missing canonical access');
+update_user_meta(1, '_kura_fixture_revision', 1);
+update_user_meta(1, '_kura_fixture_access', 'active');
+$pending = ['code'=>issue($email), 'email'=>$email, 'time'=>time()];
+check(!empty($pending['code']), 'claim before restriction');
+// No account event has been delivered. The browser session remains valid.
+update_user_meta(1, '_kura_fixture_access', 'disabled');
+update_user_meta(1, '_kura_fixture_revision', 2);
+check(issue($email) === null, 'disabled store cannot issue');
+check(redeem($pending)->get_status() === 401, 'disabled store cannot redeem');
+update_user_meta(1, '_kura_fixture_access', 'active');
+update_user_meta(1, '_kura_fixture_revision', 3);
+update_user_meta(1, '_kura_fixture_reactivated', 3);
+check(redeem($pending)->get_status() === 401, 'reactivation cannot revive an old claim');
+invalidate(1);
 
 // Exercise the account control and its nonce-confirmed submission.
 ob_start();

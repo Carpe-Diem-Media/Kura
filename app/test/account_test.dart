@@ -174,6 +174,30 @@ void main() {
       );
     }
   });
+  test('only a Kura denial clears offline rights on an HTTP 403', () async {
+    await signIn();
+    var cleared = false;
+    model.clearDownloads = () async {
+      cleared = true;
+    };
+    var body = '<html>Temporarily blocked</html>';
+    final client = ReaderApi(
+      Uri.https('api.invalid'),
+      clientFactory: () => MockClient((_) async => http.Response(body, 403)),
+    );
+    api.library = () => client.request('/v1/library');
+    await model.refresh();
+    expect(model.status, Status.offline);
+    expect(model.authorized, isTrue);
+    expect(cleared, isFalse);
+    expect(await vault.read(key: 'session'), isNotNull);
+    body = '{"error":"forbidden"}';
+    await model.refresh();
+    expect(model.status, Status.denied);
+    expect(model.authorized, isFalse);
+    expect(cleared, isTrue);
+    expect(await vault.read(key: 'session'), isNull);
+  });
   test(
     'a session expiring during refresh does not erase offline rights',
     () async {
@@ -439,6 +463,28 @@ void main() {
     expect(model.account, api.user);
     expect(model.books, isEmpty);
     expect(await db.query('library'), isEmpty);
+  });
+  testWidgets('Back after requesting a code restores the profile controls', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: AccountControls(model, false))),
+    );
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'reader@example.com');
+    tester.testTextInput.hide();
+    await tester.pump();
+    await tester.ensureVisible(find.text('Send code'));
+    await tester.tap(find.text('Send code'));
+    await tester.pumpAndSettle();
+    expect(model.codeSent, isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(model.phase, Phase.signedOut);
+    expect(model.codeSent, isFalse);
+    expect(find.text('Sign in'), findsOneWidget);
   });
   testWidgets('native OTP form offers store claim and requires six digits', (
     tester,

@@ -54,14 +54,20 @@ class ReaderApi {
       }
       final response = await client.send(request);
       if (response.statusCode == 204 && path == '/v1/auth/logout') return {};
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        throw Denied(response.statusCode);
+      final status = response.statusCode;
+      if (path.startsWith('/v1/auth/') && (status == 401 || status == 403)) {
+        throw Denied(status);
       }
       final json =
           jsonDecode(await utf8.decoder.bind(response.stream).join()) as Json;
+      // Only a Kura denial can invalidate cached access. A proxy can also send 403.
+      if ((status == 401 && json['error'] == 'unauthorized') ||
+          (status == 403 && json['error'] == 'forbidden')) {
+        throw Denied(status);
+      }
       require(
-        response.statusCode == 200 ||
-            (response.statusCode == 202 &&
+        status == 200 ||
+            (status == 202 &&
                 (path == '/v1/auth/otp/request' ||
                     path == '/v1/auth/email/request')),
       );

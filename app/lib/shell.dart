@@ -523,6 +523,15 @@ class AccountControls extends StatelessWidget {
   const AccountControls(this.model, this.af, {super.key});
   String t(String en, String alternate) => af ? alternate : en;
 
+  Future<void> _openOtp(BuildContext context, {bool change = false}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OtpPage(model, af, change: change),
+      ),
+    );
+    model.cancel();
+  }
+
   String get message => switch (model.status) {
     Status.ready =>
       model.phase == Phase.signingIn
@@ -607,11 +616,7 @@ class AccountControls extends StatelessWidget {
               children: [
                 if (!model.onlineSession)
                   FilledButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => OtpPage(model, af),
-                      ),
-                    ),
+                    onPressed: () => _openOtp(context),
                     child: Text(t('Sign in', 'Meld aan')),
                   )
                 else
@@ -623,11 +628,7 @@ class AccountControls extends StatelessWidget {
                   ),
                 if (model.onlineSession)
                   OutlinedButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => OtpPage(model, af, change: true),
-                      ),
-                    ),
+                    onPressed: () => _openOtp(context, change: true),
                     child: Text(t('Change email', 'Verander e-pos')),
                   ),
                 if (model.account != null)
@@ -661,7 +662,6 @@ class _OtpPageState extends State<OtpPage> {
   String t(String en, String af) => widget.af ? af : en;
   @override
   void dispose() {
-    if (widget.model.phase == Phase.signingIn) widget.model.cancel();
     email.dispose();
     otp.dispose();
     oldOtp.dispose();
@@ -816,6 +816,7 @@ class _OtpPageState extends State<OtpPage> {
                           );
                         }
                         if (context.mounted &&
+                            ModalRoute.of(context)?.isCurrent == true &&
                             sent &&
                             model.phase != Phase.signingIn) {
                           Navigator.of(context).pop();
