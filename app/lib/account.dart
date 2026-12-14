@@ -20,6 +20,8 @@ enum Status {
   failed,
   clock,
   storage,
+  clearing,
+  cleanupRequired,
 }
 
 class Account extends ChangeNotifier {
@@ -43,6 +45,7 @@ class Account extends ChangeNotifier {
   Future<void> _writes = Future.value();
 
   String? get account => _session?['account_id'];
+  String get _cacheKey => '$account:${_session!['enrollment']}';
   bool get onlineSession => _session != null && now() < _session!['expires_at'];
   bool get clockBack => now() < _lastSeen;
   bool get authorized =>
@@ -72,19 +75,37 @@ class Account extends ChangeNotifier {
     await db.execute(
       'CREATE TABLE IF NOT EXISTS library (account TEXT PRIMARY KEY, snapshot TEXT NOT NULL, seen INTEGER NOT NULL)',
     );
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS pending_logout (id INTEGER PRIMARY KEY)',
+    );
     final saved = await vault.read(key: 'installation');
     installation = saved ?? randomId();
     if (saved == null) {
       await vault.write(key: 'installation', value: installation);
     }
+    // Retry interrupted cleanup before accepting any stored credential.
+    if ((await db.query('pending_logout')).isNotEmpty) {
+      await logout();
+      return;
+    }
     final raw = await vault.read(key: 'session');
-    if (raw == null) return;
-    _session = jsonDecode(raw) as Json;
+    if (raw == null) {
+      final orphan = await db.query('library', columns: ['account'], limit: 1);
+      if (orphan.isNotEmpty) await logout();
+      return;
+    }
+    final session = jsonDecode(raw) as Json;
+    // A vault cleanup marker or a legacy session cannot authorize a cache.
+    if (!nonempty(session['enrollment'])) {
+      await logout();
+      return;
+    }
+    _session = session;
     phase = Phase.locked;
     final rows = await db.query(
       'library',
       where: 'account = ?',
-      whereArgs: [account],
+      whereArgs: [_cacheKey],
     );
     if (rows.isNotEmpty) {
       final row = rows.single;
@@ -119,7 +140,7 @@ class Account extends ChangeNotifier {
       try {
         await db.rawUpdate(
           'UPDATE library SET seen = max(seen, ?) WHERE account = ?',
-          [current, account],
+          [current, _cacheKey],
         );
       } catch (_) {
         if (generation != _generation) return;
@@ -133,7 +154,11 @@ class Account extends ChangeNotifier {
   }
 
   Future<void> start(Future<bool> Function(Uri) launch) async {
-    if (phase == Phase.signingIn) return;
+    if (phase == Phase.signingIn ||
+        status == Status.clearing ||
+        status == Status.cleanupRequired) {
+      return;
+    }
     final generation = ++_generation;
     _pending = null;
     phase = Phase.signingIn;
@@ -185,6 +210,12 @@ class Account extends ChangeNotifier {
       );
       _deadline?.cancel();
       final previous = account;
+      final oldKey = previous == null ? null : _cacheKey;
+      // Reauthentication can retain valid offline rights only within the
+      // same uninterrupted enrollment. Never accept this key from HTTP.
+      result['enrollment'] = previous == result['account_id']
+          ? _session!['enrollment']
+          : randomId();
       await _save(result);
       if (generation != _generation) return;
       if (previous != result['account_id']) {
@@ -197,11 +228,7 @@ class Account extends ChangeNotifier {
       notifyListeners();
       if (previous != null && previous != account) {
         try {
-          await db.delete(
-            'library',
-            where: 'account = ?',
-            whereArgs: [previous],
-          );
+          await db.delete('library', where: 'account = ?', whereArgs: [oldKey]);
         } on DatabaseException {
           if (generation != _generation) return;
           status = Status.storage;
@@ -254,7 +281,7 @@ class Account extends ChangeNotifier {
       await db.transaction((txn) async {
         if (generation != _generation) return;
         await txn.insert('library', {
-          'account': owner,
+          'account': _cacheKey,
           'snapshot': jsonEncode(response),
           'seen': seen,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -270,7 +297,7 @@ class Account extends ChangeNotifier {
       // the old authorization when the replacement could not be committed.
       if (generation != _generation) return;
       await logout(denied: true);
-      if (_session == null) status = Status.storage;
+      if (status == Status.denied) status = Status.storage;
     } on Denied catch (error) {
       if (generation != _generation) return;
       if (error.status == 401 && !onlineSession) {
@@ -287,7 +314,7 @@ class Account extends ChangeNotifier {
   }
 
   Future<void> logout({bool denied = false}) async {
-    final owner = account;
+    if (status == Status.clearing) return;
     final token = _session?['access_token'];
     final generation = ++_generation;
     _deadline?.cancel();
@@ -296,21 +323,41 @@ class Account extends ChangeNotifier {
     _session = null;
     _catalogue = null;
     _lastSeen = 0;
-    phase = denied ? Phase.locked : Phase.signedOut;
-    status = denied ? Status.denied : Status.ready;
+    phase = Phase.locked;
+    status = Status.clearing;
     notifyListeners();
     if (!denied && token != null) unawaited(_revoke(token));
+
+    // Commit the barrier separately so interrupted cleanup is retried before
+    // reading any session. Still clear the vault if SQLite is unavailable.
     try {
-      await Future.wait([
-        _save(null),
-        db.delete('library', where: 'account = ?', whereArgs: [owner]),
-      ]);
+      await db.insert('pending_logout', {
+        'id': 1,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
     } catch (_) {
-      if (generation == _generation) {
-        status = Status.storage;
-        notifyListeners();
+      // Either store can independently block restoration.
+    }
+    Future<void> clearSession() async {
+      try {
+        await _save(null);
+      } catch (_) {
+        // A failed delete need not leave a usable bearer in the vault.
+        await _save({'pending_logout': true});
+        rethrow;
       }
     }
+
+    try {
+      await Future.wait([clearSession(), db.delete('library')]);
+      await db.delete('pending_logout');
+      if (generation != _generation) return;
+      phase = denied ? Phase.locked : Phase.signedOut;
+      status = denied ? Status.denied : Status.ready;
+    } catch (_) {
+      if (generation != _generation) return;
+      status = Status.cleanupRequired;
+    }
+    notifyListeners();
   }
 
   Future<void> _revoke(String token) async {

@@ -172,6 +172,14 @@ class Shelf extends StatelessWidget {
       'Check your device clock and refresh.',
       'Gaan jou toestel se tyd na en werk weer by.',
     ),
+    Status.clearing => t(
+      'Clearing local access…',
+      'Plaaslike toegang word verwyder…',
+    ),
+    Status.cleanupRequired => t(
+      'Sign-out incomplete. Check device storage and retry before closing the app.',
+      'Afmelding is onvolledig. Gaan jou toestel se berging na en probeer weer voor jy die toepassing sluit.',
+    ),
     Status.storage => t(
       'Check device storage and retry.',
       'Gaan jou toestel se berging na en probeer weer.',
@@ -197,7 +205,14 @@ class Shelf extends StatelessWidget {
           const SizedBox(height: 16),
           Semantics(liveRegion: true, child: Text(message)),
           const SizedBox(height: 20),
-          if (signingIn)
+          if (model.status == Status.cleanupRequired)
+            FilledButton(
+              onPressed: model.logout,
+              child: Text(t('Retry sign-out', 'Probeer weer afmeld')),
+            )
+          else if (model.status == Status.clearing)
+            const LinearProgressIndicator()
+          else if (signingIn)
             OutlinedButton(
               onPressed: model.cancel,
               child: Text(t('Cancel', 'Kanselleer')),

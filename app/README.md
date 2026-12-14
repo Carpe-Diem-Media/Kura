@@ -19,6 +19,8 @@ The OS browser returns to exactly `https://reader.invalid/login` with code and s
 
 The app saves credentials and a random installation ID in OS secure storage. The private SQLite library is separate from lab positions. The first frame after local verification precedes refresh. Sign out to switch accounts. Sign-in expires after 14 days, while a signed library lasts 30 days. A disconnected logout cannot revoke a remote session immediately. Check the device clock and reconnect if access locks. This slice lists books only.
 
+Sign-out locks the library immediately. If the app reports incomplete sign-out, check device storage and retry before closing it. If neither secure storage nor SQLite can record the change, the app cannot guarantee it will survive a restart. Earlier fixture builds lack the local enrollment identifier and require a new sign-in and verified library refresh.
+
 ## Standalone reader lab
 
 This standalone Flutter experiment opens local EPUB, PDF and MP3 fixtures. It has no accounts, API, signing secrets or paid content. Profiles 1 and 2 simulate separate local libraries. Use debug builds only. Do not distribute the lab or load customer data.

@@ -74,13 +74,46 @@ class Fixture extends ReaderApi {
   }
 }
 
+class FaultVault extends FlutterSecureStorage {
+  bool unavailable = false;
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (unavailable) throw StateError('Vault unavailable');
+    await super.delete(key: key);
+  }
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (unavailable) throw StateError('Vault unavailable');
+    await super.write(key: key, value: value);
+  }
+}
+
 void main() {
   sqfliteFfiInit();
   late Database db;
   late Fixture api;
   late Account model;
   late int time;
-  const vault = FlutterSecureStorage();
+  late FaultVault vault;
   Account create() => Account(api, db, vault, key, () => time);
   Future<void> signIn() async {
     await model.start((url) async => url.host == 'wp.invalid');
@@ -90,6 +123,7 @@ void main() {
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({'installation': installation});
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+    vault = FaultVault();
     api = Fixture();
     time = issued;
     model = create();
@@ -288,6 +322,91 @@ void main() {
     expect(await db.query('library'), hasLength(1));
     restarted.dispose();
   });
+  test(
+    'denial locks through failed deletes, restart and same-account enrollment',
+    () async {
+      await signIn();
+      final old = (await db.query('library')).single;
+      await db.execute(
+        "CREATE TRIGGER block_delete BEFORE DELETE ON library BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+      );
+      api.library = () async => throw Denied();
+      await model.refresh();
+      expect(model.status, Status.cleanupRequired);
+      expect(model.phase, Phase.locked);
+      expect(model.books, isEmpty);
+      expect(await vault.read(key: 'session'), isNull);
+      model.dispose();
+      model = create();
+      await model.restore();
+      expect(model.status, Status.cleanupRequired);
+      await signIn();
+      expect(model.account, isNull);
+      await db.execute('DROP TRIGGER block_delete');
+      await model.logout();
+      expect(model.phase, Phase.signedOut);
+      api.library = () async => throw const SocketException('offline');
+      await signIn();
+      expect(model.account, owner);
+      // Even if an old row survives, the new session cannot adopt it.
+      await db.insert('library', old);
+      model.dispose();
+      model = create();
+      await model.restore();
+      expect(model.authorized, isFalse);
+      api.library = () async => response();
+      await model.refresh();
+      expect(model.authorized, isTrue);
+    },
+  );
+
+  test(
+    'durable logout marker blocks a surviving bearer and catalogue until retry',
+    () async {
+      await signIn();
+      vault.unavailable = true;
+      await db.execute(
+        "CREATE TRIGGER block_delete BEFORE DELETE ON library BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+      );
+      final clearing = model.logout();
+      expect(model.phase, Phase.locked);
+      expect(model.status, Status.clearing);
+      expect(model.authorized, isFalse);
+      await clearing;
+      expect(model.status, Status.cleanupRequired);
+      expect(await vault.read(key: 'session'), isNotNull);
+      expect(await db.query('library'), hasLength(1));
+      model.dispose();
+      model = create();
+      await model.restore();
+      await model.refresh();
+      expect(api.reads, 1);
+      expect(model.status, Status.cleanupRequired);
+      expect(model.account, isNull);
+      vault.unavailable = false;
+      await db.execute('DROP TRIGGER block_delete');
+      await model.logout();
+      expect(model.phase, Phase.signedOut);
+      expect(await vault.read(key: 'session'), isNull);
+      expect(await db.query('library'), isEmpty);
+      expect(await db.query('pending_logout'), isEmpty);
+    },
+  );
+
+  test('no writable storage leaves logout explicitly unresolved', () async {
+    await signIn();
+    vault.unavailable = true;
+    await db.execute('PRAGMA query_only = ON');
+    await model.logout();
+    expect(model.phase, Phase.locked);
+    expect(model.status, Status.cleanupRequired);
+    expect(model.authorized, isFalse);
+    await db.execute('PRAGMA query_only = OFF');
+    vault.unavailable = false;
+    await model.logout();
+    expect(model.phase, Phase.signedOut);
+  });
+
   test('logout and account switch discard late responses', () async {
     await signIn();
     final started = Completer<void>();
