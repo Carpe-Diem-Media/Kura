@@ -55,6 +55,26 @@ class Account extends ChangeNotifier {
       now() < _catalogue!.expires;
   List<Json> get books => authorized ? _catalogue!.books : const [];
 
+  int get generation => _generation;
+  String? get enrollment => _session == null ? null : _cacheKey;
+  Future<void> Function()? clearDownloads;
+
+  Future<Json> authorizeFile(String id) {
+    require(
+      onlineSession &&
+          authorized &&
+          books.any(
+            (book) => (book['scopes'] as List).any(
+              (scope) => scope['file']?['id'] == id,
+            ),
+          ),
+    );
+    return api.request(
+      '/v1/files/$id/download',
+      token: _session!['access_token'],
+    );
+  }
+
   // Serialize secure writes so logout always follows any in-flight exchange.
   Future<void> _save(Json? value) {
     final generation = _generation;
@@ -348,7 +368,11 @@ class Account extends ChangeNotifier {
     }
 
     try {
-      await Future.wait([clearSession(), db.delete('library')]);
+      await Future.wait([
+        clearSession(),
+        db.delete('library'),
+        if (clearDownloads != null) clearDownloads!(),
+      ]);
       await db.delete('pending_logout');
       if (generation != _generation) return;
       phase = denied ? Phase.locked : Phase.signedOut;

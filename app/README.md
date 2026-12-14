@@ -17,9 +17,29 @@ The default entry shows sign-in. The reserved HTTPS origins fail closed. For an 
 
 The OS browser returns to exactly `https://reader.invalid/login` with code and state in the fragment. The reserved fixture domain cannot establish real platform trust. Test callbacks are synthetic. Real sign-in requires an approved claimed domain and matching server, app and platform association files. Never paste a real callback into a command or log.
 
-The app saves credentials and a random installation ID in OS secure storage. The private SQLite library is separate from lab positions. The first frame after local verification precedes refresh. Sign out to switch accounts. Sign-in expires after 14 days, while a signed library lasts 30 days. A disconnected logout cannot revoke a remote session immediately. Check the device clock and reconnect if access locks. This slice lists books only.
+The app saves credentials and a random installation ID in OS secure storage. The private SQLite library is separate from lab positions. The first frame after local verification precedes refresh. Sign out to switch accounts. Sign-in expires after 14 days, while a signed library lasts 30 days. A disconnected logout cannot revoke a remote session immediately. Check the device clock and reconnect if access locks.
 
 Sign-out locks the library immediately. If the app reports incomplete sign-out, check device storage and retry before closing it. If neither secure storage nor SQLite can record the change, the app cannot guarantee it will survive a restart. Earlier fixture builds lack the local enrollment identifier and require a new sign-in and verified library refresh.
+
+## Protected downloads
+
+Sign in and refresh online. Choose Download for an available format. Pause retains a partial copy and Retry requests a new 15-minute link. Remove download cancels the attempt and deletes its local bytes. Read and Listen work offline while the signed catalogue remains valid. Use the language button to switch between English and Afrikaans.
+
+The app runs one transfer at a time. SQLite records the state and byte count under a key derived from the account, enrollment, format and exact signed file metadata. The signed snapshot holds the metadata. The app sends the reader bearer only to the API. The separate object request accepts HTTPS without redirects and keeps its URL in memory.
+
+| State | What happens next |
+| --- | --- |
+| Queued | Check the online session and ownership, then compare the API grant with the signed file before downloading. |
+| Downloading | Stream to a private partial file. Resume only on a matching 206 range. A full 200 replaces the partial. A 416 discards it and requests a fresh grant. |
+| Paused or failed | Retry after reconnecting or freeing space. Restart recovers interrupted attempts as paused and uses the actual partial length. |
+| Verifying | Check length and SHA-256, apply protection, recheck access, rename and commit Ready. Discard an uncommitted final file on restart. |
+| Ready | Recheck authorization and hash before opening. Save Readium locators or elapsed milliseconds under the same edition key. |
+| Locked | Stop access on expiry or clock rollback. Renew online to reuse matching verified bytes. |
+| Removed | Stop readers and transfers. Delete bytes on withdrawal, logout or removal. A later download starts a new attempt. |
+
+Run `flutter test --no-pub test/downloads_test.dart` for signed synthetic catalogues, controlled HTTP responses, private temporary files and SQLite recovery. The backend suite exercises ownership and independent grants in DevCore TEST. Neither suite contacts R2.
+
+Android excludes app data from cloud backup and device transfer. iOS excludes KuraLibrary from backup and sets protection until first unlock on the directory and each verified file. Physical-device backup, transfer, locked playback and iOS protection still require validation. The app checks active readers every second while Dart runs. A suspended process cannot guarantee immediate revocation.
 
 ## Standalone reader lab
 
