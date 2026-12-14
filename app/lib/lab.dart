@@ -8,6 +8,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'branding.dart';
 import 'library.dart';
 import 'navigation.dart';
 
@@ -189,7 +190,7 @@ class _ShelfState extends State<Shelf> {
               ),
               subtitle: Text(sample.format),
               trailing: opening == sample
-                  ? const CircularProgressIndicator()
+                  ? const KuraLoading(af: true, size: 40)
                   : const Icon(Icons.chevron_right),
               onTap: opening == null ? () => open(sample) : null,
             ),
@@ -363,7 +364,7 @@ class _ReadingState extends State<Reading> {
               goForwardSemanticLabel: widget.af
                   ? 'Volgende bladsy'
                   : 'Next page',
-              loadingWidget: const Center(child: CircularProgressIndicator()),
+              loadingWidget: Center(child: KuraLoading(af: widget.af)),
             ),
     ),
     bottomNavigationBar: SafeArea(

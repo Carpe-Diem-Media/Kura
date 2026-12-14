@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'account.dart';
+import 'branding.dart';
 import 'downloads.dart';
 import 'reader_api.dart';
 import 'session.dart';
@@ -160,7 +161,7 @@ class _ReaderState extends State<Reader> {
                         onPressed: open,
                         child: Text(af ? 'Probeer weer' : 'Try again'),
                       )
-                    : const CircularProgressIndicator(),
+                    : KuraLoading(af: af, opening: true, size: 180),
               ),
             ),
           ),
