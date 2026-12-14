@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Kura Connect
- * Description: Kura store ownership claims, WooCommerce offer mapping and purchased scopes.
+ * Description: Kura publication administration, store ownership claims, WooCommerce offer mapping and purchased scopes.
  * Version: 0.2.0
  * Requires PHP: 8.2
  */
@@ -13,6 +13,7 @@ require_once __DIR__ . '/purchases.php';
 require_once __DIR__ . '/refunds.php';
 require_once __DIR__ . '/events.php';
 require_once __DIR__ . '/admin.php';
+require_once __DIR__ . '/publications.php';
 
 add_action('before_woocommerce_init', static function () {
     if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {

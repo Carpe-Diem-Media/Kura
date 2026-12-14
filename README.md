@@ -155,6 +155,25 @@ The isolated WooCommerce fixture exercises the Kura integration page with the `k
 
 Only the fixture supplies the event and snapshot keys, security history and settlement evidence. Kura generates separate random test keys for each run. No production configuration enables this path. Store eligibility evidence, approved gateway and guest rules, and staging proof of refunds and reconciliation remain release gates.
 
+## KURA-03E publication administration
+
+Open **WooCommerce → Kura publications** with the `kura_manage_publications` capability. The plugin grants no permissions. PostgreSQL holds the catalogue. Enter a reason for each change. Kura logs the operator, site, command, affected record, reason and time.
+
+1. Create a draft and edit its metadata. Use an HTTPS public cover URL or leave it blank.
+2. Add a permanent scope key and choose EPUB, PDF or MP3. Upload a file to register the next version. WordPress sends the file to the assigned private object and asks Kura to verify the stored bytes.
+3. Retry verification for a pending version after a temporary failure. If the upload never completed or the file was rejected, upload a new version. Only verified versions can be released. Choose **Replace available file** to retire the current version and release its replacement together.
+4. Publish after releasing a file. Before archiving, withdraw and confirm affected offers in **Kura scopes**. Archiving preserves existing rights. Republish when an available file exists.
+
+For an approved development installation, match `KURA_SITE` to `WORDPRESS_SITE_ID` and set WordPress `KURA_API_ORIGIN` to the trusted HTTPS API origin. Configure a dedicated random `KURA_PUBLICATION_KEY` of at least 32 bytes on both servers. WordPress signs the exact JSON sent to `POST /v1/staff/publications`. The API checks the signature, site, staff ID and 60-second time window. Production publication administration stays disabled.
+
+Actual DEV writes require separate approval. Only then configure bucket-scoped `R2_UPLOAD_ACCESS_KEY_ID` and `R2_UPLOAD_SECRET_ACCESS_KEY` on Phoenix, separate from the reader credentials. WordPress needs HTTPS access to the R2 S3 endpoint. Each five-minute PUT signature requires the exact byte count and `If-None-Match: *`. Keep signed URLs out of logs. PHP upload, POST, memory and timeout settings must accommodate the selected file. WordPress buffers the upload in memory and Kura caps files at 128 MiB.
+
+Run the isolated WooCommerce command under KURA-03B for the screen, nonce and simulated upload tests. Run the signed API tests with synthetic storage from the repository root.
+
+```sh
+devcore-project run test -- bash -c 'cd backend && mix test test/publication_controller_test.exs test/library_test.exs'
+```
+
 ## Isolated Android acceptance build
 
 The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing and trusted TLS. Never point it at a production site. The test helper in `wordpress/tests/fixture-authority.php` supplies synthetic account and settlement evidence only for the isolated fixture. Do not install it as part of the plugin.
