@@ -120,7 +120,7 @@ defmodule Kura.Integrations.Worker do
   def repair do
     {:ok, _} =
       transaction(fn ->
-        if Application.get_env(:kura, :snapshot_http), do: Receipts.scan_orders()
+        if Snapshot.enabled?(), do: Receipts.scan_orders()
 
         rows =
           Repo.query!("""

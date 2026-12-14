@@ -4,9 +4,18 @@ defmodule Kura.Integrations.Snapshot do
        Application.compile_env(:kura, :snapshot_http) do
     alias Kura.Integrations.Receipts
 
-    def fetch(event) do
+    defp options do
       case Application.get_env(:kura, :snapshot_http) ||
              Application.get_env(:kura, :dev_snapshot_http) do
+        options when is_list(options) -> options
+        _ -> nil
+      end
+    end
+
+    def enabled?, do: not is_nil(options())
+
+    def fetch(event) do
+      case options() do
         nil -> {:error, :authority_unavailable}
         options -> request(event, options)
       end
@@ -49,6 +58,7 @@ defmodule Kura.Integrations.Snapshot do
       end
     end
   else
+    def enabled?, do: false
     def fetch(_), do: {:error, :authority_unavailable}
   end
 end
