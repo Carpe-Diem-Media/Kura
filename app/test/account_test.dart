@@ -10,7 +10,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_lab/account.dart';
 import 'package:reader_lab/catalogue.dart';
-import 'package:reader_lab/main.dart';
+import 'package:reader_lab/shell.dart';
 import 'package:reader_lab/reader_api.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -439,7 +439,7 @@ void main() {
         home: Scaffold(
           body: MediaQuery(
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-            child: Shelf(model, true),
+            child: AccountControls(model, true),
           ),
         ),
       ),
@@ -451,7 +451,7 @@ void main() {
     await tester.pump(const Duration(minutes: 10));
     expect(model.phase, Phase.signedOut);
     await tester.pumpWidget(
-      MaterialApp(home: Scaffold(body: Shelf(model, false))),
+      MaterialApp(home: Scaffold(body: AccountControls(model, false))),
     );
     expect(find.text('Sign in'), findsOneWidget);
   });

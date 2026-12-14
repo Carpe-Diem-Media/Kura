@@ -25,12 +25,14 @@ enum Stage {
 
 class PublicationFile {
   PublicationFile(this.owner, Json scope)
-    : format = scope['format'],
+    : navigation = scope['file']['navigation'],
+      format = scope['format'],
       id = scope['file']['id'],
       version = scope['file']['version'],
       size = scope['file']['size_bytes'],
       mime = scope['file']['mime_type'],
       digest = scope['file']['sha256'];
+  final Object? navigation;
   final String owner, format, id, mime, digest;
   final int version, size;
   late final String key =
@@ -79,6 +81,24 @@ class Downloads extends ChangeNotifier {
   bool storageError = false;
   static const timeout = Duration(seconds: 30);
 
+  final activity = <String, int>{};
+  Iterable<String> get ownedKeys => account.removalScopes
+      .map((scope) => PublicationFile(account.enrollment!, scope).key)
+      .where(jobs.containsKey);
+
+  Future<void> opened(PublicationFile file) async {
+    if (!owns(file)) return;
+    final time = DateTime.now().microsecondsSinceEpoch;
+    await db.insert('activity', {
+      'edition': file.key,
+      'opened': time,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    if (owns(file)) {
+      activity[file.key] = time;
+      notifyListeners();
+    }
+  }
+
   List<Json>? _snapshot;
   final _index = <String, PublicationFile>{};
   Iterable<PublicationFile> get files {
@@ -121,6 +141,20 @@ class Downloads extends ChangeNotifier {
     await db.execute(
       'CREATE TABLE IF NOT EXISTS positions (edition TEXT PRIMARY KEY, value TEXT NOT NULL)',
     );
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS activity (edition TEXT PRIMARY KEY, opened INTEGER NOT NULL)',
+    );
+    // Earlier builds replaced the position row on each save. Keep that
+    // ordering below timestamped opens without inventing historical dates.
+    final previous = await db.rawQuery(
+      'SELECT edition FROM positions ORDER BY rowid DESC',
+    );
+    for (final (rank, row) in previous.indexed) {
+      activity[row['edition'] as String] = -rank;
+    }
+    for (final row in await db.query('activity')) {
+      activity[row['edition'] as String] = row['opened'] as int;
+    }
     for (final row in await db.query('downloads')) {
       final key = row['id'] as String;
       final stage = Stage.values.byName(row['stage'] as String);
@@ -172,7 +206,7 @@ class Downloads extends ChangeNotifier {
     for (final key in jobs.keys.toList()) {
       final job = jobs[key]!;
       if (account.authorized && !valid.contains(key)) {
-        remove(key);
+        _remove(key);
       } else if (job.stage == Stage.ready || job.stage == Stage.locked) {
         final next = valid.contains(key) ? Stage.ready : Stage.locked;
         if (job.stage != next) {
@@ -195,14 +229,20 @@ class Downloads extends ChangeNotifier {
 
   Future<void> clear() async {
     for (final key in jobs.keys.toList()) {
-      remove(key);
+      _remove(key);
     }
     await _tail;
     if (jobs.isNotEmpty) throw const FileSystemException();
     await db.delete('positions');
+    await db.delete('activity');
+    activity.clear();
   }
 
   void remove(String key) {
+    if (ownedKeys.contains(key)) _remove(key);
+  }
+
+  void _remove(String key) {
     final job = jobs[key];
     if (job == null) return;
     job.stop();

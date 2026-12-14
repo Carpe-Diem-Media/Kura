@@ -9,6 +9,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'library.dart';
+import 'navigation.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +69,20 @@ class _ShelfState extends State<Shelf> {
       final positions = await Positions.open(root);
       final saved = await positions.read(edition.key);
       Future<void> save(String value) => positions.save(edition.key, value);
+      Supplement? supplement;
+      final index = File('${edition.file.path}.json');
+      if (await index.exists()) {
+        try {
+          supplement = Supplement.match(
+            jsonDecode(await index.readAsString()),
+            sample.file,
+            1,
+            edition.key.split('/').last,
+          );
+        } on FormatException {
+          // An invalid optional index leaves native navigation available.
+        }
+      }
       Widget page;
       if (audio) {
         final source = AudioSource.uri(
@@ -80,7 +95,7 @@ class _ShelfState extends State<Shelf> {
             milliseconds: int.tryParse(saved ?? '') ?? 0,
           ),
         );
-        page = Listening(player, save, sample.title);
+        page = Listening(player, save, sample.title, supplement: supplement);
       } else {
         final publication = await reader.openPublication(
           edition.file.uri.toString(),
@@ -88,7 +103,13 @@ class _ShelfState extends State<Shelf> {
         final initial = saved == null
             ? null
             : Locator.fromJson(jsonDecode(saved));
-        page = Reading(publication, initial, save, watch);
+        page = Reading(
+          publication,
+          initial,
+          save,
+          watch,
+          supplement: supplement,
+        );
       }
       if (!mounted) return;
       debugPrint('LAB ${sample.file} prepared ${watch.elapsedMilliseconds} ms');
@@ -194,6 +215,8 @@ class Reading extends StatefulWidget {
     this.save,
     this.watch, {
     this.af = true,
+    this.supplement,
+    this.valid,
     super.key,
   });
   final Publication publication;
@@ -201,6 +224,8 @@ class Reading extends StatefulWidget {
   final Future<void> Function(String) save;
   final Stopwatch watch;
   final bool af;
+  final Supplement? supplement;
+  final bool Function()? valid;
   @override
   State<Reading> createState() => _ReadingState();
 }
@@ -210,6 +235,7 @@ class _ReadingState extends State<Reading> {
   late final StreamSubscription<Locator> subscription;
   late final StreamSubscription<ReadiumReaderStatus> status;
   bool failed = false;
+  late Locator? current = widget.initial;
   bool dark = false;
   double size = 1;
 
@@ -226,6 +252,7 @@ class _ReadingState extends State<Reading> {
       }
     });
     subscription = reader.onTextLocatorChanged.listen((locator) {
+      if (mounted) setState(() => current = locator);
       widget.save(jsonEncode(locator.toJson()));
     });
   }
@@ -237,37 +264,35 @@ class _ReadingState extends State<Reading> {
     super.dispose();
   }
 
-  Future<void> contents() async {
-    final pub = widget.publication;
-    final links = pub.tableOfContents.isEmpty
-        ? pub.readingOrder
-        : pub.tableOfContents;
-    Widget entry(Link item) {
-      final title = Text(item.title ?? item.href);
-      if (item.children.isEmpty) {
-        return ListTile(
-          title: title,
-          onTap: () => Navigator.pop(context, item),
-        );
-      }
-      return ExpansionTile(
-        key: PageStorageKey(item.href),
-        title: title,
-        childrenPadding: const EdgeInsets.only(left: 16),
-        children: item.children.map(entry).toList(),
+  late final navigation = PublicationNavigation(
+    widget.publication,
+    widget.supplement,
+  );
+
+  Future<void> contents({bool references = false}) async {
+    final target = await chooseDestination(
+      context,
+      references ? navigation.references : navigation.contents,
+      widget.af,
+      pages: navigation.pdf ? navigation : null,
+    );
+    if (target is! ReadingTarget || !mounted || widget.valid?.call() == false) {
+      return;
+    }
+    try {
+      if (await reader.goToLocator(target.locator)) return;
+    } catch (_) {
+      // The native navigator can reject a destination during interruption.
+    }
+    if (mounted && widget.valid?.call() != false) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.af ? 'Plek nie beskikbaar nie.' : 'Location unavailable.',
+          ),
+        ),
       );
     }
-
-    final link = await showModalBottomSheet<Link>(
-      context: context,
-      builder: (_) => ListView.builder(
-        itemCount: links.length,
-        itemBuilder: (_, index) => entry(links[index]),
-      ),
-    );
-    if (link == null || !mounted) return;
-    final locator = pub.locatorFromLink(link);
-    if (locator != null) await reader.goToLocator(locator);
   }
 
   void preferences() {
@@ -284,11 +309,21 @@ class _ReadingState extends State<Reading> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       actions: [
-        IconButton(
-          tooltip: widget.af ? 'Inhoud' : 'Contents',
-          onPressed: contents,
-          icon: const Icon(Icons.toc),
-        ),
+        if (navigation.references.isNotEmpty)
+          IconButton(
+            tooltip: widget.af
+                ? 'Boek, hoofstuk en vers'
+                : 'Book, chapter and verse',
+            onPressed: () => contents(references: true),
+            icon: const Icon(Icons.menu_book),
+          ),
+        if (navigation.contents.isNotEmpty ||
+            (navigation.pdf && navigation.pageCount > 0))
+          IconButton(
+            tooltip: widget.af ? 'Inhoud' : 'Contents',
+            onPressed: contents,
+            icon: const Icon(Icons.toc),
+          ),
         if (!widget.publication.conformsToReadiumPDF) ...[
           IconButton(
             tooltip: widget.af ? 'Lettergrootte' : 'Font size',
@@ -340,6 +375,14 @@ class _ReadingState extends State<Reading> {
             onPressed: reader.goBackward,
             icon: const Icon(Icons.arrow_back),
           ),
+          if (navigation.pdf && current?.locations?.position != null)
+            Flexible(
+              child: Text(
+                '${widget.af ? "Bladsy" : "Page"} ${current!.locations!.position}',
+              ),
+            )
+          else if (current?.locations?.totalProgression != null)
+            Text('${(current!.locations!.totalProgression! * 100).round()}%'),
           IconButton(
             tooltip: widget.af ? 'Volgende' : 'Next',
             onPressed: reader.goForward,
@@ -358,9 +401,13 @@ class Listening extends StatefulWidget {
     this.title, {
     super.key,
     this.af = true,
+    this.supplement,
+    this.valid,
   });
   final String title;
   final bool af;
+  final Supplement? supplement;
+  final bool Function()? valid;
   final AudioPlayer player;
   final Future<void> Function(String) save;
   @override
@@ -371,6 +418,8 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
   late final Timer timer;
   late final StreamSubscription<PlayerEvent> playback;
   AudioPlayer get player => widget.player;
+  List<NavigationNode> get chapters =>
+      widget.supplement?.chapters(player.duration) ?? const [];
   void persist() => widget.save(player.position.inMilliseconds.toString());
 
   @override
@@ -399,7 +448,30 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.title)),
+    appBar: AppBar(
+      title: Text(widget.title),
+      actions: [
+        if (chapters.isNotEmpty)
+          IconButton(
+            tooltip: widget.af ? 'Hoofstukke' : 'Chapters',
+            icon: const Icon(Icons.toc),
+            onPressed: () async {
+              final target = await chooseDestination(
+                context,
+                chapters,
+                widget.af,
+              );
+              if (target is! AudioTarget ||
+                  !mounted ||
+                  widget.valid?.call() == false) {
+                return;
+              }
+              await player.seek(target.offset);
+              if (mounted && widget.valid?.call() != false) persist();
+            },
+          ),
+      ],
+    ),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(24),
@@ -418,6 +490,11 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
                     '${position.toString().split('.').first} / ${player.duration.toString().split('.').first}',
                   ),
                   Slider(
+                    semanticFormatterCallback: (value) =>
+                        Duration(milliseconds: value.round())
+                            .toString()
+                            .split('.')
+                            .first,
                     max: total.toDouble(),
                     value: position.inMilliseconds.clamp(0, total).toDouble(),
                     onChanged: (value) =>

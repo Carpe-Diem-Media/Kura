@@ -12,6 +12,7 @@ import 'package:reader_lab/account.dart';
 import 'package:reader_lab/catalogue.dart';
 import 'package:reader_lab/downloads.dart';
 import 'package:reader_lab/library.dart';
+import 'package:reader_lab/navigation.dart';
 import 'package:reader_lab/reader_api.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -68,6 +69,7 @@ void main() {
   late Future<http.StreamedResponse> Function(http.BaseRequest) send;
   final signer = Ed25519();
   late SimpleKeyPair pair;
+  bool audioIndex = false;
   Future<Json> catalogue() async {
     final snapshot = response()..remove('offline_authorization');
     final scope = snapshot['publications'][0]['scopes'][0];
@@ -75,6 +77,16 @@ void main() {
       ..['sha256'] = sha256.convert(data).toString()
       ..['version'] = version
       ..['size_bytes'] = data.length;
+    if (audioIndex) {
+      scope['format'] = 'mp3';
+      api.metadata['mime_type'] = 'audio/mpeg';
+      api.metadata['navigation'] = {
+        'file_id': api.metadata['id'],
+        'sha256': api.metadata['sha256'],
+        'version': version,
+        'chapters': {'Begin': 0, 'Einde': 12000},
+      };
+    }
     final bytes = utf8.encode(
       jsonEncode({
         'iat': time,
@@ -151,6 +163,7 @@ void main() {
     public = base64Encode((await pair.extractPublicKey()).bytes);
     time = issued;
     version = 1;
+    audioIndex = false;
     data = [1, 2, 3, 4];
     api = Api()
       ..now = (() => time)
@@ -232,6 +245,52 @@ void main() {
     expect(stage(), Stage.failed);
     expect(File('${root.path}/${file.key}.part').existsSync(), isFalse);
   });
+  test('signed chapter index survives a local-only restart', () async {
+    audioIndex = true;
+    await model.refresh();
+    file = downloads.files.single;
+    await run();
+    final reads = api.reads;
+    await restart();
+    final restored = downloads.files.single;
+    await downloads.open(restored);
+    final index = Supplement.match(
+      restored.navigation,
+      restored.id,
+      restored.version,
+      restored.digest,
+    );
+    expect(index!.chapters(const Duration(seconds: 20)).last.label, 'Einde');
+    expect(api.reads, reads);
+    expect(api.calls, 1);
+  });
+  test(
+    'locked restart retains activity and permits only enrolled removal',
+    () async {
+      await run();
+      final local = await downloads.open(file);
+      await downloads.opened(file);
+      final opened = downloads.activity[file.key];
+      expect(opened, isNotNull);
+      time = issued + 30 * 86400;
+      await restart();
+      expect(model.books, isEmpty);
+      expect(downloads.activity[file.key], opened);
+      expect(stage(), Stage.locked);
+      const other = 'foreign.epub';
+      downloads.jobs[other] = Transfer(Stage.locked);
+      expect(downloads.ownedKeys, [file.key]);
+      downloads.remove(other);
+      downloads.remove(file.key);
+      await downloads.settled;
+      expect(local.existsSync(), isFalse);
+      expect(downloads.jobs.remove(other)?.stage, Stage.locked);
+      expect(downloads.ownedKeys, isEmpty);
+      await model.logout();
+      expect(downloads.activity, isEmpty);
+      expect(await db.query('activity'), isEmpty);
+    },
+  );
   test(
     'offline restart, clock lock, expiry, renewal and on-open corruption',
     () async {
