@@ -183,6 +183,40 @@ defmodule Kura.LibraryTest do
   describe "published rights" do
     setup :publish
 
+    test "manual grants reach a native reader without claiming store ownership", %{
+      scope: scope,
+      current: file
+    } do
+      email = "manual@example.invalid"
+      Kura.Accounts.Native.request(%{"email" => email})
+      assert_receive {:kura_otp, ^email, code}
+
+      assert {:ok, %{access_token: token}} =
+               Kura.Accounts.Native.verify(%{"email" => email, "otp" => code})
+
+      assert {:ok, %User{source_site: nil} = reader} = Kura.Accounts.Session.authenticate(token)
+
+      attrs =
+        Map.merge(evidence(), %{scope_id: scope.id, user_id: reader.id, source_ref: "native-gift"})
+
+      assert {:error, _} = purchase(scope, reader)
+
+      assert {:ok, grant} =
+               Ash.create(Entitlement, attrs, action: :grant_manual, actor: actor(:grant_manual))
+
+      assert grant.source_site == "fixture"
+      assert [change] = audit()
+
+      assert {change.entitlement_id, change.new_user_id, change.reason} ==
+               {grant.id, reader.id, attrs.reason}
+
+      assert [%{id: id}] = owned(reader)
+      assert id == scope.id
+      assert {:ok, %{id: file_id}} = Kura.Library.authorize_download(file.id, actor: reader)
+      assert file_id == file.id
+      assert {:error, :denied} = Kura.Library.Reader.download(user(2), file.id)
+    end
+
     test "correction uses the locked owner even when the requested owner matches the stale record",
          %{scope: scope} do
       a = user(1)
