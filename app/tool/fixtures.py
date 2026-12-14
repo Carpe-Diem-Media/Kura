@@ -1,5 +1,6 @@
 """Generate synthetic samples outside Git with Pillow, ReportLab and ffmpeg."""
 import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 import random
@@ -55,7 +56,12 @@ def epub(name, title, volumes):
                            ["Die hawe", "Die gety", "Die vuurtoring"][chapter-1])
                 items.append(f'<item id="{key}" href="{key}.xhtml" media-type="application/xhtml+xml"/>')
                 spine.append(f'<itemref idref="{key}"/>')
-                chapters.append(f'<li><a href="{key}.xhtml">{heading}</a></li>')
+                verses = ""
+                if nested and volume <= 2 and chapter <= 3:
+                    links = "".join(f'<li><a href="{key}.xhtml#v{n}">Vers {n}</a></li>'
+                                    for n in range(1, 31))
+                    verses = f"<ol>{links}</ol>"
+                chapters.append(f'<li><a href="{key}.xhtml">{heading}</a>{verses}</li>')
                 illustration = ""
                 if not nested:
                     book.writestr(f"{key}.jpg", seascape(chapter, (960, 480)))
@@ -78,6 +84,9 @@ epub("boek.epub", "Langs die see", 1)
 epub("bundel.epub", "Boeke en verse", 66)
 pdf = canvas.Canvas(str(out / "gids.pdf"), invariant=1)
 for page in range(1, 121):
+    if page in (1, 11, 21):
+        pdf.bookmarkPage(str(page))
+        pdf.addOutlineEntry(f"Getykaart {page}", str(page))
     pdf.setFillColorRGB(.03, .25, .24)
     pdf.setFont("Times-Bold", 34)
     pdf.drawString(55, 740, f"Getykaart {page}")
@@ -107,3 +116,16 @@ for name in ("boek.epub", "bundel.epub", "gids.pdf", "album.pdf", "kort.mp3", "k
     with (out / name).open("rb") as file:
         (out / (name + ".sha256")).write_text(hashlib.file_digest(file, "sha256").hexdigest())
     print(name, (out / name).stat().st_size)
+
+# A partial reference index over actual fragment links in the synthetic TOC.
+references = {
+    f"Boek {b}": {
+        f"Hoofstuk {c}": {f"Vers {v}": f"b{b}c{c}.xhtml#v{v}" for v in range(1, 31)}
+        for c in range(1, 4)
+    } for b in range(1, 3)
+}
+for name, index in [("bundel.epub", {"references": references}),
+                    ("kort.mp3", {"chapters": {"Eerste sein": 0, "Tweede sein": 20000}})]:
+    digest = (out / (name + ".sha256")).read_text()
+    (out / (name + ".json")).write_text(json.dumps(
+        {"file_id": name, "version": 1, "sha256": digest, **index}))

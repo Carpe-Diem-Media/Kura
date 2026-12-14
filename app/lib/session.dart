@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'downloads.dart';
 import 'lab.dart' show Listening, Reading;
 import 'library.dart';
+import 'navigation.dart';
 
 class ReaderSession {
   ReaderSession(this.downloads);
@@ -78,6 +79,12 @@ class ReaderSession {
       final local = await downloads.open(file);
       final saved = await positions.read(file.key);
       if (!valid()) return;
+      final supplement = Supplement.match(
+        file.navigation,
+        file.id,
+        file.version,
+        file.digest,
+      );
       Widget page;
       if (audio) {
         await player.setAudioSource(
@@ -89,13 +96,38 @@ class ReaderSession {
             milliseconds: int.tryParse(saved ?? '') ?? 0,
           ),
         );
-        page = Listening(player, save, title, af: af);
+        page = Listening(
+          player,
+          save,
+          title,
+          af: af,
+          supplement: supplement,
+          valid: valid,
+        );
       } else {
         final publication = await reader.openPublication(local.uri.toString());
         final locator = saved == null
             ? null
             : Locator.fromJson(jsonDecode(saved));
-        page = Reading(publication, locator, save, watch, af: af);
+        page = Reading(
+          publication,
+          locator,
+          save,
+          watch,
+          af: af,
+          supplement: supplement,
+          valid: valid,
+        );
+      }
+      if (!valid() || !navigator.mounted) return;
+      try {
+        await downloads.opened(file);
+      } catch (_) {
+        if (valid()) {
+          report(
+            af ? 'Kan nie aktiwiteit stoor nie.' : 'Could not save activity.',
+          );
+        }
       }
       if (!valid() || !navigator.mounted) return;
       route = MaterialPageRoute<void>(builder: (_) => page);

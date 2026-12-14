@@ -55,6 +55,17 @@ class Account extends ChangeNotifier {
       now() < _catalogue!.expires;
   List<Json> get books => authorized ? _catalogue!.books : const [];
 
+  // Signature and enrollment still identify removable files after expiry.
+  // Never use this projection to authorize a read.
+  Iterable<Json> get removalScopes sync* {
+    if (enrollment == null) return;
+    for (final book in _catalogue?.books ?? const <Json>[]) {
+      for (final scope in book['scopes'] as List) {
+        if (scope['file'] != null) yield scope;
+      }
+    }
+  }
+
   int get generation => _generation;
   String? get enrollment => _session == null ? null : _cacheKey;
   Future<void> Function()? clearDownloads;

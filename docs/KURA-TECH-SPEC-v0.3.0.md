@@ -326,6 +326,12 @@ Begin with legally authorized real fixtures, including a representative reflowab
 
 Select one reader package after evidence, retain a separate PDF engine only if justified. Report limitations, exact tested dependency versions and device/OS versions. Do not start the backend while required core reader capability is unproven or silently deferred.
 
+### 8.4 Universal publication navigation (owner decision, 13 December 2026)
+
+Use one recursive contents view. Each node has an edition-local ID, a label, optional typed destination and children. A parent can open its destination independently of expanding its children. Prefer Readium’s EPUB navigation document or NCX, then the reading order. Use PDF outline destinations and bounded pages. MP3 chapters require actual metadata or a verified timestamp index. Keep seeking available without chapters.
+
+A structured index maps source book, chapter and verse labels to exact destinations in that edition. Use aliases only when documented by the source. Validate supplemental data against file ID, version, SHA-256 and native destinations before use. Ignore missing or invalid indexes and retain ordinary navigation. Keep lookup offline and positions scoped to the enrollment and edition. No WordPress calls, separate Bible engine or chapter and verse resources. P-13 still requires the authorized NNT edition and indexes or explicit owner deferral.
+
 ## 9. Security and operational minimum
 
 | Risk | Control |

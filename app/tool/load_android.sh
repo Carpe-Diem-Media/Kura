@@ -11,7 +11,8 @@ target=cache/lab/$profile
 adb -s "$serial" shell run-as "$package" mkdir -p "$target"
 adb -s "$serial" shell run-as "$package" chmod 700 cache/lab "$target"
 for name in boek.epub bundel.epub gids.pdf album.pdf kort.mp3 klank.mp3; do
-  for file in "$name" "$name.sha256"; do
+  for file in "$name" "$name.sha256" "$name.json"; do
+    if [[ $file == *.json && ! -f $source_dir/$file ]]; then continue; fi
     adb -s "$serial" shell -T "run-as $package sh -c 'umask 077; cat > $target/$file && chmod 600 $target/$file'" < "$source_dir/$file"
   done
 done

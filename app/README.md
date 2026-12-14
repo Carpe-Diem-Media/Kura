@@ -13,7 +13,7 @@ flutter build apk --debug
 flutter run
 ```
 
-The default entry shows sign-in. The reserved HTTPS origins fail closed. For an authorized fixture, pass `--dart-define=KURA_API=...`, `--dart-define=KURA_WP_ORIGIN=...` (HTTPS origins without trailing slashes) and `--dart-define=KURA_OFFLINE_PUBLIC_KEY=...` (base64 Ed25519 public key). Keep the signing seed on the [development server](../README.md#owned-library-and-private-downloads). The public vectors in `test/offline.json` use the RFC 8032 test 1 public key. Never use that test pair for runtime signing.
+Open Profile to sign in, refresh the library, choose English or Afrikaans, or sign out. Home shows recent downloads you opened. Library searches owned titles and authors. Downloads shows local usage and lets you remove a locked copy without renewing access. Public covers require an approved HTTPS origin in `--dart-define=KURA_COVER_ORIGIN=...`. The app uses a local icon by default. The reserved HTTPS origins fail closed. For an authorized fixture, pass `--dart-define=KURA_API=...`, `--dart-define=KURA_WP_ORIGIN=...` (HTTPS origins without trailing slashes) and `--dart-define=KURA_OFFLINE_PUBLIC_KEY=...` (base64 Ed25519 public key). Keep the signing seed on the [development server](../README.md#owned-library-and-private-downloads). The public vectors in `test/offline.json` use the RFC 8032 test 1 public key. Never use that test pair for runtime signing.
 
 The OS browser returns to exactly `https://reader.invalid/login` with code and state in the fragment. The reserved fixture domain cannot establish real platform trust. Test callbacks are synthetic. Real sign-in requires an approved claimed domain and matching server, app and platform association files. Never paste a real callback into a command or log.
 
@@ -21,9 +21,15 @@ The app saves credentials and a random installation ID in OS secure storage. The
 
 Sign-out locks the library immediately. If the app reports incomplete sign-out, check device storage and retry before closing it. If neither secure storage nor SQLite can record the change, the app cannot guarantee it will survive a restart. Earlier fixture builds lack the local enrollment identifier and require a new sign-in and verified library refresh.
 
+## Offline navigation
+
+Expand a heading to see its children. Use its arrow to open the heading itself. PDF pages follow the outline. The book, chapter and verse picker appears only for a matching index. Audio without chapters keeps its seek bar.
+
+The reader accepts an optional `navigation` object in signed file metadata. The current backend omits it. The standalone lab reads the same structure from generated `.json` sidecars. Match `file_id`, integer `version` and `sha256`. For EPUB, `references` maps book → chapter → verse labels to exact native contents links with fragments. For MP3, `chapters` maps labels to unique elapsed milliseconds within the track. The synthetic bundle indexes selected chapters and the short track has two cues. Neither fixture proves NNT compatibility.
+
 ## Protected downloads
 
-Sign in and refresh online. Choose Download for an available format. Pause retains a partial copy and Retry requests a new 15-minute link. Remove download cancels the attempt and deletes its local bytes. Read and Listen work offline while the signed catalogue remains valid. Use the language button to switch between English and Afrikaans.
+Sign in and refresh online. Choose Download for an available format. Pause retains a partial copy and Retry requests a new 15-minute link. Remove download cancels the attempt and deletes its local bytes. Read and Listen work offline while the signed catalogue remains valid. The language preference stays on the device after sign-out.
 
 The app runs one transfer at a time. SQLite records the state and byte count under a key derived from the account, enrollment, format and exact signed file metadata. The signed snapshot holds the metadata. The app sends the reader bearer only to the API. The separate object request accepts HTTPS without redirects and keeps its URL in memory.
 
