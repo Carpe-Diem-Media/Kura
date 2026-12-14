@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:app_links/app_links.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,7 +36,6 @@ class _ReaderState extends State<Reader> {
   ReaderSession? session;
   bool failed = false;
   bool af = false;
-  StreamSubscription<String>? links;
   AppLifecycleListener? lifecycle;
   Timer? clock;
 
@@ -88,10 +86,6 @@ class _ReaderState extends State<Reader> {
       downloads.reconcile();
       session = ReaderSession(downloads);
       if (!mounted) return;
-      links = AppLinks().stringLinkStream.listen(
-        model.callback,
-        onError: (_) => model.cancel(failed: true),
-      );
       lifecycle = AppLifecycleListener(
         onResume: model.refresh,
         onPause: model.checkTime,
@@ -110,7 +104,6 @@ class _ReaderState extends State<Reader> {
   @override
   void dispose() {
     clock?.cancel();
-    links?.cancel();
     lifecycle?.dispose();
     session?.dispose();
     session?.downloads.dispose();

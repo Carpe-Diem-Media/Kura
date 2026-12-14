@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Kura Connect
- * Description: Kura reader sign-in, WooCommerce offer mapping and purchased scopes.
+ * Description: Kura store ownership claims, WooCommerce offer mapping and purchased scopes.
  * Version: 0.2.0
  * Requires PHP: 8.2
  */
@@ -51,16 +51,14 @@ function development_fixture(): bool {
         && defined('KURA_SITE') && KURA_SITE === 'fixture'
         && defined('KURA_API_ORIGIN') && KURA_API_ORIGIN === 'https://kura-04d-api.voelgoed.co.za'
         && defined('KURA_WP_ORIGIN') && KURA_WP_ORIGIN === 'https://kura-04d-wp.voelgoed.co.za'
-        && KURA_WP_ORIGIN === home_url()
-        && defined('KURA_CALLBACK') && KURA_CALLBACK === 'https://kura-04d-link.voelgoed.co.za/login';
+        && KURA_WP_ORIGIN === home_url();
 }
 
 function configured(): bool {
     return defined('KURA_IDENTITY_KEY') && strlen(KURA_IDENTITY_KEY) >= 32
         && defined('KURA_SITE') && KURA_SITE !== ''
-        && defined('KURA_CALLBACK') && (KURA_CALLBACK === 'https://reader.invalid/login' || development_fixture())
         && defined('KURA_WP_ORIGIN') && KURA_WP_ORIGIN === home_url()
-        && str_starts_with(KURA_WP_ORIGIN, 'https://');
+        && (KURA_WP_ORIGIN === 'https://wp.invalid' || development_fixture());
 }
 
 function encode(string $bytes): string {
@@ -71,28 +69,22 @@ function sign(string $purpose, string $data): string {
     return encode(hash_hmac('sha256', "$purpose.$data", KURA_IDENTITY_KEY, true));
 }
 
-function transaction(string $state): ?array {
-    if (!configured() || strlen($state) > 2048 || substr_count($state, '.') !== 1) {
+function binding(string $email, \WP_User $user, string $sessions): ?string {
+    // Account notifications can lag behind the store. A later reactivation
+    // must not make a claim from an earlier security revision usable again.
+    $account = snapshot_account($user->ID);
+    $revision = $account['security_revision'] ?? null;
+    if (($account['wp_user_id'] ?? null) !== $user->ID || ($account['access'] ?? null) !== 'active'
+        || !is_int($revision) || $revision < 1) {
         return null;
     }
-    [$payload, $signature] = explode('.', $state);
-    if (!hash_equals(sign('start', $payload), $signature)) {
-        return null;
-    }
-    $data = json_decode(base64_decode(strtr($payload, '-_', '+/'), true), true);
-    $age = microtime(true) - ($data['started'] ?? 0) / 1000000;
-    return $age >= -5 && $age <= 600 && $data['site'] === KURA_SITE
-        && $data['callback'] === KURA_CALLBACK && $data['client'] === 'kura-reader'
-        && preg_match('/^[A-Za-z0-9_-]{43}$/D', $data['challenge']) ? $data : null;
+    return hash_hmac('sha256', $email . ':' . $user->ID . ':' . $user->user_pass . ':' . $sessions . ':' . $revision, KURA_IDENTITY_KEY);
 }
 
-function binding(string $state, \WP_User $user, string $sessions): string {
-    return hash_hmac('sha256', $state . ':' . $user->ID . ':' . $user->user_pass . ':' . $sessions, KURA_IDENTITY_KEY);
-}
-
-function issue(string $state): ?string {
+function issue(string $email): ?string {
     global $wpdb;
-    if (!is_user_logged_in() || !transaction($state)) {
+    $email = normalize_email($email);
+    if (!configured() || !is_user_logged_in() || !$email) {
         return null;
     }
     $user = wp_get_current_user();
@@ -111,6 +103,8 @@ function issue(string $state): ?string {
         return null;
     }
     $snapshot = hash('sha256', maybe_serialize($sessions));
+    $binding = binding($email, $user, $snapshot);
+    if ($binding === null) return null;
     $code = encode(random_bytes(32));
     $table = table();
     $wpdb->query("DELETE FROM $table WHERE expires <= UNIX_TIMESTAMP() LIMIT 100");
@@ -120,55 +114,50 @@ function issue(string $state): ?string {
          FROM $wpdb->usermeta
          WHERE user_id=%d AND meta_key='session_tokens' AND SHA2(meta_value,256)=%s
          AND UNIX_TIMESTAMP()<%d",
-        hash('sha256', $code), binding($state, $user, $snapshot), $expiration,
+        hash('sha256', $code), $binding, $expiration,
         $user->ID, $snapshot, $expiration
     ));
     return $count === 1 ? $code : null;
 }
 
+function normalize_email(string $email): ?string {
+    $email = strtolower(trim($email));
+    return is_email($email) ? $email : null;
+}
+
+// The form is available only inside the authenticated WooCommerce account.
+add_action('woocommerce_account_dashboard', static function () {
+    if (!configured() || !is_user_logged_in()) return;
+    echo '<h2>Connect your Kura account</h2><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+    echo '<input type="hidden" name="action" value="kura_authorize">';
+    wp_nonce_field('kura_claim', '_wpnonce', false);
+    echo '<label for="kura-email">Kura account email</label> <input id="kura-email" name="email" type="email" required>';
+    echo ' <button type="submit">Create one-time code</button></form>';
+});
+
 function authorize(): void {
     nocache_headers();
     header('Referrer-Policy: no-referrer');
     header("Content-Security-Policy: frame-ancestors 'none'");
-    $state = $_POST['state'] ?? $_GET['state'] ?? '';
-    if (!is_string($state) || !transaction($state)) {
-        wp_die('Invalid sign-in.', '', 400);
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !is_user_logged_in()) {
+        wp_die('Claim unavailable.', '', 403);
     }
-    if (!is_user_logged_in()) {
-        $return = add_query_arg(['action' => 'kura_authorize', 'state' => $state], admin_url('admin-post.php'));
-        wp_safe_redirect(wp_login_url($return));
-        exit;
-    }
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        check_admin_referer('kura_' . $state);
-        $code = issue($state);
-        if (!$code) {
-            wp_die('Sign-in unavailable.', '', 403);
-        }
-        // Only the fixed, signed, configured callback can receive the code.
-        wp_redirect(KURA_CALLBACK . '#code=' . $code . '&state=' . $state, 303);
-        exit;
-    }
-    echo '<!doctype html><meta charset="utf-8"><title>Kura</title><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
-    echo '<input type="hidden" name="action" value="kura_authorize"><input type="hidden" name="state" value="' . esc_attr($state) . '">';
-    wp_nonce_field('kura_' . $state, '_wpnonce', false);
-    echo '<p>' . esc_html(wp_get_current_user()->display_name) . '</p><button>Continue to Kura</button></form>';
-    exit;
+    check_admin_referer('kura_claim');
+    $email = $_POST['email'] ?? null;
+    $code = is_string($email) ? issue(wp_unslash($email)) : null;
+    if (!$code) wp_die('Claim unavailable.', '', 403);
+    echo '<!doctype html><meta charset="utf-8"><title>Kura ownership claim</title>';
+    echo '<p>Copy this one-time code into Kura. It expires in 90 seconds.</p><code>' . esc_html($code) . '</code>';
 }
 add_action('admin_post_kura_authorize', __NAMESPACE__ . '\\authorize');
-add_action('admin_post_nopriv_kura_authorize', __NAMESPACE__ . '\\authorize');
 
 function consume(array $input): ?int {
     global $wpdb;
-    $state = $input['state'] ?? null;
     $code = $input['code'] ?? null;
-    $verifier = $input['verifier'] ?? null;
-    if (!is_string($state) || !is_string($code) || !is_string($verifier)
+    $email = $input['email'] ?? null;
+    if (!is_string($code) || !is_string($email) || !($email = normalize_email($email))
         || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $code)
-        || !preg_match('/^[A-Za-z0-9._~-]{43,128}$/D', $verifier)
-        || !is_int($input['time'] ?? null) || abs(time() - $input['time']) > 30
-        || !($tx = transaction($state))
-        || !hash_equals($tx['challenge'], encode(hash('sha256', $verifier, true)))) {
+        || !is_int($input['time'] ?? null) || abs(time() - $input['time']) > 30) {
         return null;
     }
     $table = table();
@@ -183,6 +172,8 @@ function consume(array $input): ?int {
     if (!$user) {
         return null;
     }
+    $binding = binding($email, $user, $candidate->snapshot);
+    if ($binding === null) return null;
     // The read only identifies a candidate. Recheck current credentials and
     // expiry in the winning statement, even if WP's user cache was stale.
     $count = $wpdb->query($wpdb->prepare(
@@ -191,7 +182,7 @@ function consume(array $input): ?int {
          WHERE m.meta_key='session_tokens' AND SHA2(m.meta_value,256)=%s
          AND c.digest=UNHEX(%s) AND c.binding=UNHEX(%s) AND c.user_id=%d
          AND c.expires>UNIX_TIMESTAMP() AND u.user_status=0 AND SHA2(u.user_pass,256)=%s",
-        $candidate->snapshot, $digest, binding($state, $user, $candidate->snapshot), $id, hash('sha256', $user->user_pass)
+        $candidate->snapshot, $digest, $binding, $id, hash('sha256', $user->user_pass)
     ));
     if ($count !== 1) return null;
     remember_reader((int) $id);

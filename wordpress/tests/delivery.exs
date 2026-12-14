@@ -90,7 +90,7 @@ defmodule Kura.DeliveryProof do
 
     deliver(port)
 
-    assert [%{status: :disabled, last_security_revision: 2}] =
+    assert [%{status: :active, store_disabled: true, last_security_revision: 2}] =
              Ash.read!(Kura.Accounts.User, authorize?: false)
 
     assert [%{status: :active}, %{status: :active}] =

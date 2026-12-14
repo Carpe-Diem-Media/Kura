@@ -4,7 +4,5 @@
 <dict>
   <key>keychain-access-groups</key>
   <array/>
-  <key>com.apple.developer.associated-domains</key>
-  <array><string>applinks:reader.invalid</string></array>
 </dict>
 </plist>

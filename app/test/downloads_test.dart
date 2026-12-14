@@ -16,8 +16,7 @@ import 'package:reader_lab/navigation.dart';
 import 'package:reader_lab/reader_api.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import 'account_test.dart'
-    show Fixture, installation, issued, owner, response, link;
+import 'account_test.dart' show Fixture, installation, issued, owner, response;
 
 class Api extends Fixture {
   late int Function() now;
@@ -38,7 +37,7 @@ class Api extends Fixture {
         token: token,
         installation: installation,
       );
-      if (path == '/v1/auth/exchange') {
+      if (path == '/v1/auth/otp/verify') {
         result['expires_at'] = now() + 14 * 86400;
       }
       return result;
@@ -126,8 +125,8 @@ void main() {
   }
 
   Future<void> login() async {
-    await model.start((_) async => true);
-    await model.callback(link);
+    await model.requestCode('reader@example.com');
+    await model.verifyCode('reader@example.com', '123456');
   }
 
   Future<void> restart() async {

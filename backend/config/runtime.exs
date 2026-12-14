@@ -34,7 +34,6 @@ if config_env() == :dev do
             "KURA_SNAPSHOT_KEY",
             "KURA_MAPPING_KEY",
             "KURA_WP_ORIGIN",
-            "KURA_CALLBACK",
             "KURA_OFFLINE_FIXTURE_SEED",
             "R2_ENDPOINT",
             "R2_BUCKET",
@@ -77,8 +76,7 @@ if config_env() == :test do
 
   config :kura, :identity, %{
     key: Base.url_encode64(:crypto.strong_rand_bytes(32)),
-    origin: "https://wp.invalid",
-    callback: "https://reader.invalid/login"
+    origin: "https://wp.invalid"
   }
 
   config :kura, :event_key, Base.encode64(:crypto.strong_rand_bytes(32))

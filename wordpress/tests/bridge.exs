@@ -17,18 +17,9 @@ defmodule Kura.WordpressProof do
     end
   end
 
-  defp post_json(path, data) do
-    build_conn()
-    |> put_req_header("content-type", "application/json")
-    |> post(path, Jason.encode!(data))
-    |> json_response(200)
-  end
-
   @tag timeout: 120_000
-  test "Phoenix start through WordPress confirmation and signed redemption to reader library" do
-    verifier = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
-    %{"state" => state} = post_json("/v1/auth/start", %{challenge: challenge})
+  test "store claim produces a verified WordPress identity" do
+    email = "reader@example.invalid"
 
     port =
       Port.open(
@@ -36,13 +27,9 @@ defmodule Kura.WordpressProof do
         [:binary, :exit_status, {:line, 8192}, args: [Path.join(__DIR__, "run.sh")]]
       )
 
-    send_json(port, %{state: state, key: Application.fetch_env!(:kura, :identity).key})
-    %{"callback" => callback} = receive_json(port)
-
-    %URI{scheme: "https", host: "reader.invalid", path: "/login", fragment: fragment} =
-      URI.parse(callback)
-
-    %{"state" => ^state, "code" => code} = URI.decode_query(fragment)
+    send_json(port, %{key: Application.fetch_env!(:kura, :identity).key})
+    %{"code" => code} = receive_json(port)
+    assert Regex.match?(~r/\A[A-Za-z0-9_-]{43}\z/, code)
 
     Req.Test.expect(Wordpress, fn conn ->
       {:ok, body, conn} = read_body(conn)
@@ -51,20 +38,8 @@ defmodule Kura.WordpressProof do
       Req.Test.json(conn, receive_json(port))
     end)
 
-    %{"access_token" => token} =
-      post_json("/v1/auth/exchange", %{state: state, code: code, verifier: verifier})
-
-    assert {:ok, %{wp_user_id: 1}} = Kura.Accounts.Session.authenticate(token)
-    conn = put_req_header(build_conn(), "authorization", "Bearer " <> token)
-
-    assert %{"publications" => []} =
-             json_response(
-               get(
-                 put_req_header(conn, "x-kura-installation", String.duplicate("a", 43)),
-                 "/v1/library"
-               ),
-               200
-             )
+    assert {:ok, %Kura.Accounts.VerifiedEvent{wp_user_id: 1}} =
+             Wordpress.redeem(code, email)
 
     assert_receive {^port, {:data, {:eol, "WordPress proof passed." <> result}}}, 15_000
     IO.puts(result)

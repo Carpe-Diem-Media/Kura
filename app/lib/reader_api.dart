@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 
@@ -14,43 +13,6 @@ String randomId() {
 }
 
 const _acceptance = !kReleaseMode && bool.fromEnvironment('KURA_04D');
-const _callback = _acceptance
-    ? 'https://kura-04d-link.voelgoed.co.za/login'
-    : 'https://reader.invalid/login';
-
-class Login {
-  final String verifier = randomId();
-  String get challenge => encode(sha256.convert(ascii.encode(verifier)).bytes);
-  late final String state;
-
-  Uri start(Json response) {
-    state = response['state'] as String;
-    require(RegExp(r'^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$').hasMatch(state));
-    const origin = String.fromEnvironment(
-      'KURA_WP_ORIGIN',
-      defaultValue: 'https://wp.invalid',
-    );
-    if (_acceptance) {
-      require(origin == 'https://kura-04d-wp.voelgoed.co.za');
-    }
-    final url = Uri.parse(origin);
-    require(
-      url.isScheme('https') &&
-          url.origin == origin &&
-          response['url'] ==
-              '$origin/wp-admin/admin-post.php?action=kura_authorize&state=$state',
-    );
-    return Uri.parse(response['url']);
-  }
-
-  Json exchange(String callback) {
-    require(callback.startsWith(_callback));
-    final match = RegExp(r'^#code=([A-Za-z0-9_-]{43})&state=([A-Za-z0-9_.-]+)$')
-        .firstMatch(callback.substring(_callback.length));
-    require(match != null && match.group(2) == state);
-    return {'code': match!.group(1), 'state': state, 'verifier': verifier};
-  }
-}
 
 class Denied implements Exception {
   final int status;
@@ -92,13 +54,23 @@ class ReaderApi {
       }
       final response = await client.send(request);
       if (response.statusCode == 204 && path == '/v1/auth/logout') return {};
+      final status = response.statusCode;
+      if (path.startsWith('/v1/auth/') && (status == 401 || status == 403)) {
+        throw Denied(status);
+      }
       final json =
           jsonDecode(await utf8.decoder.bind(response.stream).join()) as Json;
-      if ((response.statusCode == 401 && json['error'] == 'unauthorized') ||
-          (response.statusCode == 403 && json['error'] == 'forbidden')) {
-        throw Denied(response.statusCode);
+      // Only a Kura denial can invalidate cached access. A proxy can also send 403.
+      if ((status == 401 && json['error'] == 'unauthorized') ||
+          (status == 403 && json['error'] == 'forbidden')) {
+        throw Denied(status);
       }
-      require(response.statusCode == 200);
+      require(
+        status == 200 ||
+            (status == 202 &&
+                (path == '/v1/auth/otp/request' ||
+                    path == '/v1/auth/email/request')),
+      );
       return json;
     }
 

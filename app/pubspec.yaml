@@ -19,8 +19,6 @@ dependencies:
     sdk: flutter
   cryptography: ^2.9.0
   flutter_secure_storage: ^11.2.0
-  app_links: ^7.2.2
-  url_launcher: ^6.3.3
   collection: ^1.19.1
   http: ^1.7.0
   flutter_svg: ^2.6.0

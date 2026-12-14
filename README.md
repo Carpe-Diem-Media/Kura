@@ -2,7 +2,7 @@
 
 # Kura
 
-Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. The local Kura Connect proof exchanges WordPress browser sign-in for a revocable reader bearer. Purchase synchronization and production activation remain deferred.
+Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. Kura signs readers in with a native email code. Kura Connect verifies explicit store ownership claims and delivers signed WooCommerce purchase and refund notifications. Production activation remains separate.
 
 The [Flutter app](app/README.md) has two entry points. Run `flutter run` from `app/` for the fixture library with [protected offline downloads](app/README.md#protected-downloads) or `flutter run -t lib/lab.dart` for the standalone reader lab.
 
@@ -43,9 +43,9 @@ Run doctor before database work. DevCore sets `MIX_ENV` and the PostgreSQL conne
 
 ## Application settings
 
-Development reads literal unquoted `KEY=value` lines from `~/.config/kura/.env` (directory mode 0700, file mode 0600). See [.env.example](.env.example). Process variables take precedence. The application reads `SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET`, `WORDPRESS_SITE_ID` and the four R2 settings below. Missing development keys use ephemeral random values. An unset site denies account changes. Never source the file or put DevCore passwords in it.
+Development reads literal unquoted `KEY=value` lines from `~/.config/kura/.env` (directory mode 0700, file mode 0600). See [.env.example](.env.example). Process variables take precedence. The application reads `SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET`, `WORDPRESS_SITE_ID` and the four R2 settings below. Missing development keys use ephemeral random values. An unset site disables store integration. Never source the file or put DevCore passwords in it.
 
-Tests use synthetic settings. Production requires injected `DATABASE_URL`, `PHX_HOST` and both secrets. No customer sign-in strategy or integration is enabled.
+Tests use synthetic settings. Production requires injected `DATABASE_URL`, `PHX_HOST` and both secrets. Production email delivery and store integration are disabled.
 
 ## Run the backend
 
@@ -67,6 +67,10 @@ devcore-project run test -- bash -c 'cd backend && mix check'
 ```
 
 DevCore provisions both databases. [Kura CI](docs/development/ci.md) runs the full migration lifecycle on a disposable hosted database and audits the locked packages separately. For schema changes, run `mix ash.codegen change_name --dry-run` then `mix ash.codegen change_name` in the same DEV wrapper. Review migrations and snapshots together before applying them. Never reset a shared database.
+
+Hosted TEST runs the populated account upgrade before the full suite. It migrates through `20261213200148`, seeds synthetic readers and grants in the SQL sandbox, then runs the native login migrations with `mix test --only store_upgrade test/sync_apply_test.exs`. The sandbox discards those changes. Do not roll back a shared database to run this test.
+
+The upgrade moves a legacy disable to `store_disabled` only when the security revision, timestamps and an applied pre-pivot account receipt for the same site and user support it. It preserves the original timestamp in `legacy_store_disabled_at`. The warning counts unresolved restrictions. Review disabled store-linked users without a login against the source records before activation. They remain disabled until reviewed.
 
 ## Bootstrap history
 
@@ -98,17 +102,32 @@ The Flutter library verifies the Ed25519 proof on refresh and restart. Use synth
 
 The approved baseline requires OS-protected app-private storage, secure credentials, account isolation, integrity checks and no export. Verify protection on devices in KURA-04 and confirm any additional encryption or DRM required by publishing rights before release.
 
-## KURA-03A local identity proof
+## Native reader sign-in
 
-After the TEST checks above, run the isolated WordPress proof from the repository root with Docker available.
+The locked AshAuthentication 5.0.0-rc.22 OTP strategy runs with Ash 3.41.0 and AshPostgres 2.16.0. Flutter sends the email and six-digit code to Kura over trusted HTTPS. Codes expire in five minutes, allow five attempts and stop working on resend. One address can receive three sends per 15-minute window. The stored reader bearer lasts 14 days. Recovery signs out all other sessions. Changing email requires the live session and a code at each address. Losing mailbox access requires support review.
+
+TEST sends only to the calling test process. For synthetic DEV testing, start the server with the command below and subscribe in that private IEx session before requesting a code. Use the normalized synthetic address for each mailbox. The development sender only delivers locally to subscribers. No HTTP inbox, real email provider or WordPress site is needed. Never log or share codes or tokens.
 
 ```sh
+devcore-project run dev -- bash -c 'cd backend && iex -S mix phx.server'
+```
+
+```elixir
+Phoenix.PubSub.subscribe(Kura.PubSub, "mailbox:reader@example.invalid")
+```
+
+Use the latest local mailbox message for the sign-in screen. For automated proof, run the following from the root after the TEST migration. The first command covers OTP, revocation, recovery, email changes, linking, isolation, purchase and refund assignment. The second uses Docker with isolated WordPress 6.8.3, PHP 8.2 and MariaDB 10.11. It checks confirmation, credential and session invalidation, signed redemption and concurrent replay. The private pipe exercises REST dispatch without testing a public TLS endpoint.
+
+```sh
+devcore-project run test -- bash -c 'cd backend && mix test test/identity_test.exs test/sync_apply_test.exs'
 devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/bridge.exs'
 ```
 
-The proof uses WordPress 6.8.3 with PHP 8.2 and MariaDB 10.11. Docker may need to pull the images. The containers share only loopback, use disposable data and mount the WordPress source directory read-only. The test passes the exact signed request through a private pipe into WordPress REST dispatch. It uses WordPress-generated login cookies to check confirmation, revocation and fresh sign-in. It does not exercise a real browser, TLS or mobile link association. It needs no site credentials. Do not run the fixture PHP directly on a site.
+### Claim an existing store account
 
-For a separately authorized development installation, only the `wordpress/kura-connect` directory is the plugin. Activation creates the prefixed `kura_codes` table. Supply `KURA_IDENTITY_KEY` (a separate random secret of at least 32 bytes), `KURA_WP_ORIGIN` (HTTPS home origin without trailing slash), and `KURA_CALLBACK` (exact claimed HTTPS URL without query or fragment) as private WordPress constants and Kura development variables. Match WordPress `KURA_SITE` to Kura `WORDPRESS_SITE_ID`. Keep values out of Git. Use the existing private development file for Kura. Do not log authorization headers, authentication bodies, redirects or sign-in URLs. Production exchange is unconfigured pending session approval and reliable account-change delivery.
+Only a separately approved development installation needs the plugin in `wordpress/kura-connect`. Activation creates the prefixed `kura_codes` table. Match WordPress `KURA_SITE` to Phoenix `WORDPRESS_SITE_ID`. Configure the same private `KURA_IDENTITY_KEY` (at least 32 random bytes, separate from other keys) and exact HTTPS `KURA_WP_ORIGIN` on both servers. The isolated fixture opt-in below enables this transport.
+
+On the signed-in WooCommerce account dashboard, confirm the intended Kura email. Copy the one-time claim to the app within 90 seconds and verify that mailbox. Kura keeps the original reader UUID and its grants. A matching contact email alone gives no access. If two accounts already exist, stop for review. A consumed claim cannot be retried. Store restrictions block new claims and purchases, while Kura alone controls reader sessions. See [KURA-05](docs/KURA-TECH-SPEC-v0.3.0.md#10-migration-and-release) for dry runs and reconciliation.
 
 ## KURA-03B offer mapping proof
 
@@ -130,30 +149,28 @@ Run `mix check` through the TEST wrapper above, then use the same extracted WooC
 KURA_WOO_DIR=/absolute/path/to/woocommerce devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/delivery.exs'
 ```
 
-The isolated HPOS fixture runs the 03B checks, persists an order notification and executes its Action Scheduler action. A private pipe carries the signed body into Phoenix, the receipt back to WordPress and the signed canonical read into WordPress REST. The test drains Oban manually and measures elapsed time from the synthetic order completion to reading both grants and audit records in the PostgreSQL sandbox. It excludes scheduler wait, real HTTP, payment processing and device refresh. The same test then disables the fixture reader and confirms that a synthetic HPOS refund revokes both bundle grants. No gateway runs.
+The isolated HPOS fixture runs the 03B checks, persists an order notification and executes its Action Scheduler action. A private pipe carries the signed body into Phoenix, the receipt back to WordPress and the signed canonical read into WordPress REST. The test drains Oban manually and measures elapsed time from the synthetic order completion to reading both grants and audit records in the PostgreSQL sandbox. It excludes scheduler wait, real HTTP, payment processing and device refresh. The same test then disables the fixture store account and confirms that a synthetic HPOS refund revokes both bundle grants. No gateway runs.
 
 The isolated WooCommerce fixture exercises the Kura integration page with the `kura_manage_integration` capability and a separate random operator key. Load an order ID to inspect exhausted deliveries and the last 20 backend receipts. Reconcile requests a fresh read. Replay requires a terminal receipt ID and creates a linked receipt. Owner correction moves all grants on the order to the verified WordPress owner. For Restore, enter the original WooCommerce order item ID. After verification, Kura restores revoked grants and clears blocks only on that line. If the line was withheld before delivery, Kura queues a fresh receipt and rechecks eligibility before granting access. Record a reason for each change. Check the order and receipt history before repeating an unconfirmed action.
 
-Only the fixture supplies the event and snapshot keys, security history and settlement evidence. Kura generates separate random test keys for each run. No production configuration enables this path. Real account authority, durable security history, approved gateway and guest rules, and staging proof of refunds and reconciliation remain release gates. Keep the identity and offline policies unchanged.
+Only the fixture supplies the event and snapshot keys, security history and settlement evidence. Kura generates separate random test keys for each run. No production configuration enables this path. Store eligibility evidence, approved gateway and guest rules, and staging proof of refunds and reconciliation remain release gates.
 
 ## Isolated Android acceptance build
 
-The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing, trusted TLS and App Links association. Never point it at a production site. The test helper in `wordpress/tests/fixture-authority.php` supplies synthetic account and settlement evidence only for the isolated fixture. Do not install it as part of the plugin.
+The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing and trusted TLS. Never point it at a production site. The test helper in `wordpress/tests/fixture-authority.php` supplies synthetic account and settlement evidence only for the isolated fixture. Do not install it as part of the plugin.
 
-Use site `fixture` (WordPress `KURA_SITE`, Phoenix `WORDPRESS_SITE_ID`). Set both servers' `KURA_WP_ORIGIN` to `https://kura-04d-wp.voelgoed.co.za` and `KURA_CALLBACK` to `https://kura-04d-link.voelgoed.co.za/login`. Set WordPress `KURA_API_ORIGIN` to `https://kura-04d-api.voelgoed.co.za`. Give the servers distinct shared random keys of at least 32 bytes each for `KURA_IDENTITY_KEY`, `KURA_MAPPING_KEY`, `KURA_EVENT_KEY` and `KURA_SNAPSHOT_KEY`. Keep the offline signing seed on Phoenix. Use only the corresponding public key in Flutter.
+Use site `fixture` (WordPress `KURA_SITE`, Phoenix `WORDPRESS_SITE_ID`). Set both servers' `KURA_WP_ORIGIN` to `https://kura-04d-wp.voelgoed.co.za`. Set WordPress `KURA_API_ORIGIN` to `https://kura-04d-api.voelgoed.co.za`. Give the servers distinct shared random keys of at least 32 bytes each for `KURA_IDENTITY_KEY`, `KURA_MAPPING_KEY`, `KURA_EVENT_KEY` and `KURA_SNAPSHOT_KEY`. Keep the offline signing seed on Phoenix. Use only the corresponding public key in Flutter.
 
 After approval, opt in with the Phoenix DEV process variable `KURA_04D=true` and the WordPress boolean constant `KURA_04D`. WordPress also requires the exact home URL, local environment, `KURA_TEST_FIXTURE`, blocked external HTTP with narrowly permitted fixture traffic and the synthetic authority functions. Keep outbound mail, payments and third-party webhooks disabled. Use the existing notification and snapshot endpoints. The production build has no development snapshot authority.
 
-From `app/`, check both callback modes and build the local Android profile APK with the pinned Flutter SDK.
+From `app/`, use the pinned Flutter SDK for an authorized synthetic acceptance build. The app needs only the trusted API origin and public verification key.
 
 ```sh
-flutter test --no-pub test/callback_test.dart
-flutter test --no-pub --dart-define=KURA_04D=true --dart-define=KURA_WP_ORIGIN=https://kura-04d-wp.voelgoed.co.za test/callback_test.dart
+flutter test --no-pub
 flutter build apk --profile --no-pub --target-platform android-arm64 \
   --dart-define=KURA_04D=true \
-  --dart-define=KURA_WP_ORIGIN=https://kura-04d-wp.voelgoed.co.za \
   --dart-define=KURA_API=https://kura-04d-api.voelgoed.co.za \
   --dart-define=KURA_OFFLINE_PUBLIC_KEY="$KURA_OFFLINE_PUBLIC_KEY"
 ```
 
-The Android debug/profile manifest uses the same opt-in as Dart. Release builds retain the reserved callback. The WooCommerce delivery proof above runs the disabled, invalid and enabled WordPress configuration checks in separate processes. Unset the development flag and restore the default APK when the exercise ends.
+The WooCommerce delivery proof checks disabled, invalid and enabled fixture configurations. Unset the development flag and restore the default APK when the exercise ends.

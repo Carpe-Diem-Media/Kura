@@ -95,7 +95,12 @@ defmodule Kura.Integrations.Corrections do
   # First enrollment belongs to the normal purchase worker after a hold is released.
   defp eligible_owner?(nil, _, [], :restore), do: true
 
-  defp eligible_owner?(%User{status: :active} = user, account, grants, action) do
+  defp eligible_owner?(
+         %User{status: :active, store_disabled: false} = user,
+         account,
+         grants,
+         action
+       ) do
     user.last_security_revision <= account["security_revision"] and
       (action == :correct_owner or Enum.all?(grants, &(&1.user_id == user.id)))
   end

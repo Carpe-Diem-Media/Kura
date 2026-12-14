@@ -3,6 +3,7 @@ defmodule Kura.Accounts do
     otp_app: :kura
 
   resources do
+    resource Kura.Accounts.Login
     resource Kura.Accounts.Token
     resource Kura.Accounts.User
   end

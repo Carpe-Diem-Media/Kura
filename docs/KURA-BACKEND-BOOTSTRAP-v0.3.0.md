@@ -12,39 +12,40 @@
 
 ## 1. Mandate and scope
 
-One API-only Phoenix application (`:kura`, `Kura`, `KuraWeb`), one AshPostgres repository (`Kura.Repo`), one PostgreSQL database, one supervised Oban instance, one WordPress plugin, Flutter and private R2. Ash resources/actions/policies are the business and persistence authority. Phoenix is HTTP transport. WordPress is commerce and identity authority; Kura is the effective access authority. No umbrella, parallel Ecto schemas, generic repository wrapper, enterprise workflow engine, event sourcing, AshJsonApi, GraphQL, Redis, external queue, custom admin dashboard, Oban Pro, or custom DRM. Use native capabilities before custom code.
+One API-only Phoenix application (`:kura`, `Kura`, `KuraWeb`), one AshPostgres repository (`Kura.Repo`), one PostgreSQL database, one supervised Oban instance, one WordPress plugin, Flutter and private R2. Ash resources/actions/policies are the business and persistence authority. Phoenix is HTTP transport. WordPress is commerce authority; Kura owns reader authentication and effective access. No umbrella, parallel Ecto schemas, generic repository wrapper, enterprise workflow engine, event sourcing, AshJsonApi, GraphQL, Redis, external queue, custom admin dashboard, Oban Pro, or custom DRM. Use native capabilities before custom code.
 
 Do not skip KURA-01 laboratory (reader and protection feasibility). KURA-02A may scaffold in parallel if separately authorized; it does not authorize publishing any files or building speculative features. No production credentials, real customer data, licensed fixtures, or internal security findings in a public repo. No Git mutation or deployment is implied by this document.
 
 ## 2. Dependency and installation decisions
 
-Hex package listing observed 2026-12-13; listed releases are not a solved compatibility set. Use stable releases only; lock the actual compatible resolution and record Elixir/OTP versions, PostgreSQL major, generator archive versions and `mix.lock`. Several documentation pages lag the newest Hex listing. Check `mix help` and dependency metadata of the installed versions before execution, especially AshAuthentication. Do not upgrade merely to hit a number.
+Hex package listing observed 2026-12-13; listed releases are not a solved compatibility set. Keep the compatible release candidates already in the repository lockfile for AshAuthentication and Req. Record Elixir/OTP versions, PostgreSQL major, generator archive versions and `mix.lock`. Several documentation pages lag the newest Hex listing. Check `mix help` and dependency metadata of the installed versions before execution, especially AshAuthentication. Do not upgrade merely to hit a number.
 
-| Package | Observed stable release | Use |
+| Package | Observed or locked release | Use |
 |---|---|---|
 | phoenix | 1.8.18 | API, plugs, JSON, health, supervision |
 | ash | 3.41.0 | Domains/resources/actions/policies/types |
 | ash_postgres | 2.16.0 | Persistence, transactions, generated migrations |
 | igniter | 0.9.0 | Installer and code generation; development/test tool, not a production API |
 | igniter_new | 0.5.35 | Generator archive observed; resolve compatible current archive |
-| ash_authentication | 4.15.4 | User/token generation, verified identity strategy, signed revocable bearer tokens |
+| ash_authentication | 5.0.0-rc.22 (locked) | Native Login OTP and signed revocable bearer tokens |
 | ash_state_machine | 0.3.1 | Declared lifecycle transitions; native guards and transactions remain essential |
 | ash_phoenix | 2.3.26 | Framework integration helpers when useful; no forms or LiveView UI required |
 | ash_oban | 0.10.3 | Durable background resource actions; installs Oban |
 | oban | 2.24.2 | PostgreSQL jobs/retries, one queue system |
-| req | resolve stable | Bounded outgoing HTTPS for WordPress and potentially R2 signing/requests |
+| req | 0.8.0-rc.0 (locked) | Bounded outgoing HTTPS for WordPress and potentially R2 signing/requests |
 | Ecto SQL/Postgrex, Bandit, JSON encoder, telemetry | installer-resolved | Keep native Phoenix/Ash dependencies; avoid duplicate clients or repos |
 
-R2: evaluate maintained SigV4 presigner (e.g. ExAws S3 with required dependencies or supported Req-compatible signer) at KURA-02C; prove the actual SDK supports presigned GET/PUT, content restrictions, range/resume and R2 endpoint. Do not assume an HTTP signing helper produces presigned URLs. One implementation, no handwritten SigV4. Offline signature library selected separately after KURA-01; no handrolled crypto. AshAuthenticationPhoenix is not needed for native JSON transport unless its route helpers materially simplify the verified WP flow; no password/magic-link strategy, Swoosh or HTML sign-in UI. No AshPaperTrail by default: a narrow entitlement audit resource meets the actual need.
+R2: evaluate maintained SigV4 presigner (e.g. ExAws S3 with required dependencies or supported Req-compatible signer) at KURA-02C; prove the actual SDK supports presigned GET/PUT, content restrictions, range/resume and R2 endpoint. Do not assume an HTTP signing helper produces presigned URLs. One implementation, no handwritten SigV4. Offline signature library selected separately after KURA-01; no handrolled crypto. Use native JSON transport and the locked OTP strategy; no WordPress password or session synchronization. Configure isolated test/dev email delivery for local proof. No AshPaperTrail by default: a narrow entitlement audit resource meets the actual need.
 
 ## 3. Domain/resource map
 
-The baseline includes eleven persistent Ash resources and Oban’s own tables. MappingRevision preserves full approvals, including withdrawals that leave no active mapping rows. Optional refresh persistence requires separate approval.
+The original baseline includes eleven persistent Ash resources and Oban’s own tables. KURA-03A-R adds Login. MappingRevision preserves full approvals, including withdrawals that leave no active mapping rows. Optional refresh persistence requires separate approval.
 
 | Domain | Resource | Table | Phase |
 |---|---|---|---|
 | Kura.Accounts | User | users | 02A scaffold; 02B complete |
 | Kura.Accounts | Token | tokens | 02A installer; 03 auth acceptance |
+| Kura.Accounts | Login | logins | 03A-R native OTP |
 | Kura.Library | Publication | publications | 02B |
 | Kura.Library | PublicationScope | publication_scopes | 02B |
 | Kura.Library | PublicationFile | publication_files | 02B |
@@ -63,7 +64,8 @@ Notation: `!` = required/non-null; `?` = nullable. `uuid` = PostgreSQL native UU
 
 | Resource | Fields beyond common columns |
 |---|---|
-| User | source_site text!, wp_user_id bigint!, email ci_string?, display_name text?, status active/disabled!, disabled_at time?, security_changed_at time?, last_security_revision bigint! default 0 |
+| User | Existing UUID; optional paired source_site text? and wp_user_id bigint?, imported email ci_string?, display_name text?, store_disabled boolean!, last_security_revision bigint!, status active/disabled!, disabled_at time? |
+| Login | unique email ci_string!, unique user_id uuid? until verified; native AshAuthentication OTP strategy |
 | Token | Framework-generated token metadata (JTI, subject, purpose, expiry and any framework-required fields); verify actual generated columns/indexes; no raw token storage or hand-maintained duplicate schema. |
 | Publication | title text!, author text?, description text?, cover_url text?, language text! (default af), status draft/published/archived!, published_at time?, archived_at time? |
 | PublicationScope | publication_id uuid!, key text!, format epub/pdf/mp3!; immutable publication/key/format; no status unless a later requirement warrants one |
@@ -75,7 +77,7 @@ Notation: `!` = required/non-null; `?` = nullable. `uuid` = PostgreSQL native UU
 | OrderSync | source_site text!, wp_order_id bigint!, last_snapshot_hash text?, corrected_hash text?, withheld_items bigint[]! default [], last_synced_at time? |
 | IntegrationEvent | source_site text!, external_event_id uuid!, event_type text!, wp_order_id bigint?, wp_user_id bigint?, payload_hash text!, status received/retryable/applied/rejected/exhausted!, attempt_count integer! default 0, last_error_code text?, processed_at time?, replay_of_id uuid? self FK, approved_by text?, operator_reason text?, job_id bigint? |
 
-User installer adaptation: remove email uniqueness/required password strategy assumptions if generated; retain any required AshAuthentication subject lookup action; use stable site/user identity. Do not generate User or Token twice. No public registration, direct `get_by_email` sign-in or unrestricted token issue. UUIDv7 for User only if compatible with generated subject configuration; adjust before first migration. Token is exempt from custom timestamp/UUID requirements.
+Retain existing User UUIDs and Token. Login has a unique email and nullable unique user_id until verified. Store contact is separate and never authenticates. Enforce paired optional site and WordPress ID, unique when present. Do not issue tokens from unverified email or a client-supplied WordPress ID.
 
 Use `migration_types wp_user_id: :bigint` (and equivalent per resource) in AshPostgres DSL for custom ID/size fields; check actual storage type and round-trip a value > 2^31-1. Ash `:integer` is not a promise of SQL bigint. If needed use `storage_types` in accordance with the installed version. Validate 64-bit bounds in actions and DB. Use enum modules only for format/source/audit kinds if helpful; AshStateMachine can generate status itself (`state_attribute :status`). Do not declare a competing generated enum with different values/defaults. Default non-null status at the correct initial state; DB checks verify allowed status and important conditional fields.
 
@@ -83,7 +85,8 @@ Use `migration_types wp_user_id: :bigint` (and equivalent per resource) in AshPo
 
 | Table | Unique constraint / identity | Other requirements |
 |---|---|---|
-| users | `(source_site, wp_user_id)` | positive ID; email not unique; valid status |
+| users | optional `(source_site, wp_user_id)` pair, unique when present | positive ID; both fields present or both null; valid status |
+| logins | unique email, unique nullable user_id | user FK; link only after OTP verification |
 | tokens | framework-generated | retain required subject/purpose/JTI/expiry indexes; test revocation and cleanup |
 | publications | PK | nonblank title; status check |
 | publication_scopes | `(publication_id, key)` | immutable scope and allowed format; publication FK |
@@ -110,11 +113,15 @@ AshStateMachine extension on User, Publication, PublicationFile, Entitlement, Pr
 
 | Resource | Action / transition | Guard and side effect |
 |---|---|---|
-| User | register_verified → active | Verified WP identity, unique source; update only allowed profile fields on repeated exchange |
-| User | disable: active → disabled | Verified WP security event or operator; revoke subject tokens, stop online access; preserve grants |
-| User | credential_reset: status unchanged | Verified event for this account. Advance security_changed_at and revoke all subject tokens in the same transaction as for disable. |
+| Login | reserve → pending, bind → verified | Reserve a unique mailbox. A valid OTP binds exactly one User. Pending records cannot read a library. |
+| Login | release → unbound | Only during an authenticated, paired change. Move the binding and revoke sessions atomically. |
+| User | activate → active | Verified native mailbox with no existing owner. Create a new Kura UUID without store rights. |
+| User | register_verified → imported or claimed | Verified purchase or claim. An imported UUID cannot sign in until a mailbox binds to it. Preserve existing grants. |
+| User | claim_store → linked | A verified claim binds a previously unused pair to an unlinked UUID. A linked pair is final. Reject collisions and reassignment. |
+| User | disable: active → disabled | Authorized Kura action; revoke subject tokens, stop online access; preserve grants |
+| User | recover or change email: status unchanged | Verify OTP evidence; revoke all old subject tokens. |
 | User | reactivate: disabled → active | Verified restoration; never resurrect old tokens |
-| User | sync_profile, read_self | No identity mutation; account ownership/policy |
+| User | sync_profile | Canonical contact and store eligibility only. Never change login, reader status or sessions. |
 | Publication | create_draft → draft; edit_metadata | Authorized operator; stable ID, title valid |
 | Publication | publish: draft → published; republish: archived → published | At least one current verified available file and valid metadata; record time |
 | Publication | archive: published → archived | Lock the publication and reject active mappings or unconfirmed withdrawals. Preserve prior sold rights and existing downloads. |
@@ -186,13 +193,15 @@ end
 
 For non-atomic cross-resource transitions explicitly lock and re-read records or use the installed extension's supported `always_atomic?: true` option where appropriate; do not blanket-disable `require_atomic?`. Use a transaction and DB constraint for current-file replacement. `mix ash.codegen` does not generate business tests.
 
-## 7. Authentication — one system, no invented native refresh feature
+## 7. Native authentication and store claims
 
-AshAuthentication stable 4.x documents token issuance/verification, token storage and revocation, OAuth/OIDC/custom strategies, but does not supply refresh-token rotation out of the box. Install the Accounts/User/Token scaffold without a strategy. Keep `store_all_tokens? true` and `require_token_presence_for_authentication? true` in the token configuration; secret from runtime; verify that the chosen bearer verification path actually checks token presence/revocation, signature, expiry, subject, purpose and active user. Configure supported issuer/audience checks or explicit verification at the boundary. Test JWT purpose separation so offline authorization cannot authenticate to API. Never treat `peek` or a decoded JWT as authentication. Use package token APIs and cleanup, not hand-written JWTs.
+KURA-03A-R locks AshAuthentication 5.0.0-rc.22 native OTP on Login. Preserve existing User UUIDs and Token. Login has a unique email and a nullable unique user_id until verification. User has an optional unique site/WordPress ID pair and a separate imported contact. Contact email matching alone cannot authenticate or claim purchases. No password or session synchronization with WordPress.
 
-Preferred minimal v1 **candidate pending KURA-03 product/security approval**: one revocable fixed-expiry bearer token per installation/sign-in (proposed 30 days maximum), secure storage on mobile, no silent refresh credential; at expiry reauthenticate in the OS browser against WordPress (existing web session may avoid password reentry). Token resource replaces standalone Session. Logout revokes presented token, local logout always clears account files/keys; disable/revoke-all revokes subject tokens. Validate per-request active user, token record and expiration. Bind installation ID as signed claim if required for offline snapshot and test enforcement. WordPress deactivation/credential-reset events must revoke Kura tokens; define reliable delivery and reconciliation before production. Long-lived bearer theft is a real risk despite revocability; approve duration and recovery UX, shorten if needed. Offline authorization is independent; online auth expiry alone is not a confirmed refund.
+`POST /v1/auth/otp/request` accepts `{email}` and `/v1/auth/otp/verify` accepts `{email, otp}`, optional `recover: true` for revoke-all, and optional `store_claim`. Codes have six digits, expire after five minutes, permit five attempts and at most three sends per 15 minutes; only the latest code works. Use HTTPS and isolated test/dev email delivery for local proof. An authenticated `/v1/auth/email/request` accepts `{email: new}` and `/v1/auth/email/verify` accepts `{email: new, old_otp, otp}`. Verify both mailboxes and revoke old sessions after the change.
 
-If product/security requires short-lived access plus silent refresh (earlier proposed 15 min access/30 day inactivity/90 day absolute), retain AshAuthentication for access JWT and add only the necessary session-family and hashed refresh-credential ledger with atomic rotation, consumed-token replay detection, expiry, family revocation and lost-response behavior. This is a gated change (two extra tables or a proven maintained equivalent), not a second authentication system; no raw refresh token DB storage. Do not use longer-lived access tokens pretending to be rotating refresh, or accept arbitrary JWTs. Update API and migrations after gate. The default bootstrap has no `/auth/refresh` endpoint; `/auth/exchange` and `/auth/logout` are enough until this choice is settled. Browser code/PKCE single-use flow, exact redirect/state, issuer/subject, WP user identity and failure handling must be proven using actual WP integration; install no password strategy, email-only lookup or token-minting endpoint accepting a WP user ID. Use a maintained OAuth/OIDC integration if viable; otherwise minimal reviewed handoff. No production auth bypass for fixture tests.
+A claim requires explicit confirmation by a signed-in store user and binds the claim to the intended email. Kura signs a one-time HTTPS `POST /wp-json/kura/v1/redeem` with `{code, email, time}`. Validate signature, freshness, email binding and single use. Under serialized uniqueness checks, attach an unclaimed imported User UUID to a fresh verified Login, or an unlinked native User UUID to an unused store ID. Distinct existing UUIDs require review and never merge silently. No claim failure grants rights.
+
+Issue a 14-day revocable bearer using the existing Token resource. Keep `store_all_tokens? true` and `require_token_presence_for_authentication? true`; verify signature, expiry, stored matching token, subject, purpose and active user on every request. Use package token APIs, not decoded JWTs or hand-written tokens. Logout revokes the presented token; recovery, email change and Kura disable revoke all subject tokens. Keep bearer in OS secure storage. Offline authorization is independent. No refresh endpoint, production activation or migration execution is authorized here. KURA-05 requires idempotent dry runs, reconciliation and reviewed exceptions preserving purchase identities, refunds and independent grants.
 
 ## 8. AshOban and WooCommerce: one queue at each boundary
 
@@ -263,7 +272,7 @@ Repeat named codegen for `add_woocommerce_integration`. `--dev` only on disposab
 
 ## 11. API, local-first library and R2
 
-`POST /v1/auth/exchange`, `POST /v1/auth/logout`, `GET /v1/library`, `POST /v1/files/:id/download`, `POST /v1/integrations/woocommerce/events`, `/health/live`, `/health/ready`. Optional refresh endpoint only with approved auth gate. Admin routes limited to scoped WP staff use. Health readiness checks DB with bounded timeout; no dependency on WordPress/R2 for existing library readiness. Separate auth and webhook raw body pipelines; private no-store. Library query groups active grants by publication/scope, selects current available files and includes owned unavailable scopes clearly; archived previously owned titles still appear. Query using Ash relations/filtering and explicit loads, avoid N+1, no materialized library table. Return complete snapshot with signed per-account/per-installation offline authorization valid for 30 days, renewable online after successful authorization, as approved by the owner on 2026-12-13; no commercial order data or raw object keys. Permanent purchases remain owned unless legitimately revoked; authorization expiry locks offline access, not ownership. OS-protected app-private storage, account isolation and integrity checks are the approved MVP baseline subject to publishing rights; verify device protection in KURA-04 and resolve any additional licensing requirements before release. R2 private object keys immutable/versioned, server creates scoped signed GET for exact authorized file with a 15-minute (900-second) lifetime. Validate expected length/hash; presigned URL is reusable bearer until expiry, not instant revoke; no raw signed URLs in logs. Download before consumption. No content files through Phoenix normal download route.
+`POST /v1/auth/otp/request`, `POST /v1/auth/otp/verify`, `POST /v1/auth/email/request`, `POST /v1/auth/email/verify`, `POST /v1/auth/logout`, `GET /v1/library`, `POST /v1/files/:id/download`, `POST /v1/integrations/woocommerce/events`, `/health/live`, `/health/ready`. Admin routes limited to scoped WP staff use. Health readiness checks DB with bounded timeout; no dependency on WordPress/R2 for existing library readiness. Separate auth and webhook raw body pipelines; private no-store. Library query groups active grants by publication/scope, selects current available files and includes owned unavailable scopes clearly; archived previously owned titles still appear. Query using Ash relations/filtering and explicit loads, avoid N+1, no materialized library table. Return complete snapshot with signed per-account/per-installation offline authorization valid for 30 days, renewable online after successful authorization, as approved by the owner on 2026-12-13; no commercial order data or raw object keys. Permanent purchases remain owned unless legitimately revoked; authorization expiry locks offline access, not ownership. OS-protected app-private storage, account isolation and integrity checks are the approved MVP baseline subject to publishing rights; verify device protection in KURA-04 and resolve any additional licensing requirements before release. R2 private object keys immutable/versioned, server creates scoped signed GET for exact authorized file with a 15-minute (900-second) lifetime. Validate expected length/hash; presigned URL is reusable bearer until expiry, not instant revoke; no raw signed URLs in logs. Download before consumption. No content files through Phoenix normal download route.
 
 ## 12. Tests, CI and slice exits
 
@@ -287,7 +296,7 @@ Verify installed codegen works in test env; if generator needs dev-only packages
 | 02A | Exact toolchain versions, single repo/supervisors, domains, auth no strategy exposed, fail-closed policies, Oban config/test mode, health routes, reviewed installer migrations, compile/CI. |
 | 02B | All core resources/constraints; positive/negative transitions, immutable scope, replacement rollback, duplicate grant across owners denied, two valid grants/refund one, operator audit in same tx, cross-account and unknown actor denied, migrations fresh/rollback/reapply. |
 | 02C | Fixture actor library complete, archived/withdrawn visibility, authorized signed R2 GET (15 minutes), unowned/retired/disabled denial, hash verification, approved 30-day renewable offline authorization proof, no WP dependency; local R2 test bucket only and no production auth bypass. Catalogue limits and applicable publishing-rights requirements remain explicit acceptance boundaries; no terminal rejection based solely on unapproved fixture limits. |
-| 03 | Actual WP code/PKCE or approved OIDC, identity binding, revoke/expiry/logout, refresh policy approved, event signature/replay, durable 202 + worker, retries/exhaustion/crash/repair, out-of-order refund, immutable mapping, guest/missing mapping handling, owner correction, reconciliation and observed delivery target. |
+| 03 | Native OTP, verified one-time store claim and identity conflict handling, revoke/expiry/logout, event signature/replay, durable 202 + worker, retries/exhaustion/crash/repair, out-of-order refund, immutable mapping, guest/missing mapping handling, owner correction, reconciliation and observed delivery target. |
 | 04–06 | Existing product acceptance, mobile physical-device offline tests, historical purchase reconciliation, staging/release/security and recovery gates. |
 
 No merge recommendation without exact candidate diff/head, CI and authority reference verification. Report actual evidence and blockers. This file is a bootstrap plan, not a production code or runtime acceptance claim. Container used to author these files lacks Elixir/Mix/PostgreSQL/Docker; only script Bash syntax and document consistency can be checked here. The script does not implement production actions; implement them in the assigned vertical slices. No repository writes or infrastructure changes performed.

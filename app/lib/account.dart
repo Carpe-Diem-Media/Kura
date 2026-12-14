@@ -40,8 +40,9 @@ class Account extends ChangeNotifier {
   int _generation = 0;
   int _lastSeen = 0;
   Future<void>? _pending;
-  Timer? _deadline;
-  Login? _login;
+  bool authBusy = false;
+  bool codeSent = false;
+  bool changingEmail = false;
   Future<void> _writes = Future.value();
 
   String? get account => _session?['account_id'];
@@ -184,53 +185,76 @@ class Account extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> start(Future<bool> Function(Uri) launch) async {
-    if (phase == Phase.signingIn ||
+  Future<void> requestCode(String email, {bool change = false}) async {
+    if (authBusy ||
         status == Status.clearing ||
-        status == Status.cleanupRequired) {
+        status == Status.cleanupRequired ||
+        (change && !onlineSession)) {
       return;
     }
     final generation = ++_generation;
     _pending = null;
+    authBusy = true;
+    changingEmail = change;
     phase = Phase.signingIn;
     status = Status.ready;
     notifyListeners();
-    _deadline = Timer(const Duration(minutes: 10), () => cancel(failed: true));
     try {
-      final login = Login();
-      final response = await api.request(
-        '/v1/auth/start',
-        body: {'challenge': login.challenge},
+      await api.request(
+        change ? '/v1/auth/email/request' : '/v1/auth/otp/request',
+        body: {'email': email.trim()},
+        token: change ? _session!['access_token'] : null,
       );
       if (generation != _generation) return;
-      final url = login.start(response);
-      _login = login;
-      if (!await launch(url) && generation == _generation) cancel(failed: true);
+      codeSent = true;
     } catch (_) {
-      if (generation == _generation) cancel(failed: true);
+      if (generation != _generation) return;
+      status = Status.failed;
+    } finally {
+      if (generation == _generation) {
+        authBusy = false;
+        notifyListeners();
+      }
     }
   }
 
   void cancel({bool failed = false}) {
     if (phase != Phase.signingIn) return;
-    _deadline?.cancel();
     _generation++;
-    _login = null;
+    authBusy = false;
+    codeSent = false;
+    changingEmail = false;
     phase = _session == null ? Phase.signedOut : Phase.active;
     if (_session != null && !authorized) phase = Phase.locked;
     status = failed ? Status.failed : Status.ready;
     notifyListeners();
   }
 
-  Future<void> callback(String link) async {
-    final login = _login;
-    if (login == null) return;
-    _login = null;
+  Future<void> verifyCode(
+    String email,
+    String otp, {
+    String? oldOtp,
+    String? storeClaim,
+    bool recover = false,
+  }) async {
+    if (phase != Phase.signingIn || !codeSent || authBusy) return;
     final generation = _generation;
+    final change = changingEmail;
+    authBusy = true;
+    status = Status.ready;
+    notifyListeners();
     try {
       final result = await api.request(
-        '/v1/auth/exchange',
-        body: login.exchange(link),
+        change ? '/v1/auth/email/verify' : '/v1/auth/otp/verify',
+        token: change ? _session!['access_token'] : null,
+        body: {
+          'email': email.trim(),
+          'otp': otp,
+          if (change) 'old_otp': oldOtp,
+          if (!change && storeClaim != null && storeClaim.isNotEmpty)
+            'store_claim': storeClaim,
+          if (!change && recover) 'recover': true,
+        },
       );
       if (generation != _generation) return;
       require(
@@ -239,11 +263,9 @@ class Account extends ChangeNotifier {
             nonempty(result['access_token']) &&
             positive(result['expires_at']),
       );
-      _deadline?.cancel();
       final previous = account;
+      if (change) require(previous == result['account_id']);
       final oldKey = previous == null ? null : _cacheKey;
-      // Reauthentication can retain valid offline rights only within the
-      // same uninterrupted enrollment. Never accept this key from HTTP.
       result['enrollment'] = previous == result['account_id']
           ? _session!['enrollment']
           : randomId();
@@ -254,6 +276,8 @@ class Account extends ChangeNotifier {
         _lastSeen = 0;
       }
       _session = result;
+      codeSent = false;
+      changingEmail = false;
       phase = Phase.active;
       if (!authorized) phase = Phase.locked;
       notifyListeners();
@@ -268,7 +292,12 @@ class Account extends ChangeNotifier {
       }
       if (generation == _generation) await refresh();
     } catch (_) {
-      if (generation == _generation) cancel(failed: true);
+      if (generation == _generation) status = Status.failed;
+    } finally {
+      if (generation == _generation) {
+        authBusy = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -348,8 +377,9 @@ class Account extends ChangeNotifier {
     if (status == Status.clearing) return;
     final token = _session?['access_token'];
     final generation = ++_generation;
-    _deadline?.cancel();
-    _login = null;
+    authBusy = false;
+    codeSent = false;
+    changingEmail = false;
     _pending = null;
     _session = null;
     _catalogue = null;
@@ -405,7 +435,6 @@ class Account extends ChangeNotifier {
 
   @override
   void dispose() {
-    _deadline?.cancel();
     _generation++;
     super.dispose();
   }

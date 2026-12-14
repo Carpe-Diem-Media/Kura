@@ -21,7 +21,10 @@ define('WP_INSTALLING', true);
 define('WP_HTTP_BLOCK_EXTERNAL', true);
 define('DISABLE_WP_CRON', true);
 define('KURA_SITE', 'fixture');
-define('KURA_CALLBACK', 'https://reader.invalid/login');
+define('WP_ENVIRONMENT_TYPE', 'local');
+define('KURA_TEST_FIXTURE', true);
+define('KURA_API_ORIGIN', 'https://kura.invalid');
+require __DIR__ . '/fixture-authority.php';
 define('KURA_WP_ORIGIN', 'https://wp.invalid');
 if (!isset($argv[1])) {
     $start = json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR);
@@ -78,22 +81,15 @@ $password = wp_generate_password(32);
 wp_install('Kura proof', 'fixture', 'fixture@example.invalid', false, '', $password);
 require '/proof/kura-connect/kura-connect.php';
 install();
-$verifier = encode(random_bytes(32));
-$base = ['started' => (int) (microtime(true)*1000000), 'site' => KURA_SITE, 'client' => 'kura-reader',
-    'callback' => KURA_CALLBACK, 'nonce' => encode(random_bytes(32)), 'challenge' => encode(hash('sha256', $verifier, true))];
-function state($data) {
-    $payload = encode(wp_json_encode($data));
-    return $payload . '.' . sign('start', $payload);
-}
-$state = state($base);
+$email = 'reader@example.invalid';
 wp_set_current_user(0);
-check(issue($state) === null, 'anonymous issuance');
+check(issue($email) === null, 'anonymous issuance');
 $user = wp_authenticate('fixture', $password);
 check($user instanceof \WP_User && $user->ID === 1, 'WordPress authentication');
 wp_set_current_user($user->ID);
 
 $_SERVER['REQUEST_METHOD'] = 'POST';
-check(issue($state) === null, 'no browser cookie');
+check(issue($email) === null, 'no browser cookie');
 function fresh_browser() {
     wp_cache_delete(1, 'user_meta');
     $expires = time() + 600;
@@ -101,22 +97,35 @@ function fresh_browser() {
     check(wp_validate_auth_cookie('', 'logged_in') === 1, 'fresh browser cookie');
 }
 fresh_browser();
+check(issue($email) === null, 'missing canonical access');
+update_user_meta(1, '_kura_fixture_revision', 1);
+update_user_meta(1, '_kura_fixture_access', 'active');
+$pending = ['code'=>issue($email), 'email'=>$email, 'time'=>time()];
+check(!empty($pending['code']), 'claim before restriction');
+// No account event has been delivered. The browser session remains valid.
+update_user_meta(1, '_kura_fixture_access', 'disabled');
+update_user_meta(1, '_kura_fixture_revision', 2);
+check(issue($email) === null, 'disabled store cannot issue');
+check(redeem($pending)->get_status() === 401, 'disabled store cannot redeem');
+update_user_meta(1, '_kura_fixture_access', 'active');
+update_user_meta(1, '_kura_fixture_revision', 3);
+update_user_meta(1, '_kura_fixture_reactivated', 3);
+check(redeem($pending)->get_status() === 401, 'reactivation cannot revive an old claim');
+invalidate(1);
 
-// Exercise the real confirmation handler. Intercept the redirect before
-// leaving this isolated process and forward only the callback to ExUnit.
-$_POST = $_REQUEST = ['state' => $start['state'], '_wpnonce' => wp_create_nonce('kura_' . $start['state'])];
-add_filter('wp_redirect', static function ($url, $status) {
-    check($status === 303 && str_starts_with($url, KURA_CALLBACK . '#'), 'fixed redirect');
-    echo wp_json_encode(['callback' => $url]) . "\n";
-    throw new \RuntimeException('redirected');
-}, 10, 2);
-try {
-    do_action('admin_post_kura_authorize');
-    check(false, 'missing redirect');
-} catch (\RuntimeException $e) {
-    check($e->getMessage() === 'redirected', 'confirmation');
-}
+// Exercise the account control and its nonce-confirmed submission.
+ob_start();
+do_action('woocommerce_account_dashboard');
+$form = ob_get_clean();
+check(str_contains($form, 'name="email"') && str_contains($form, 'name="_wpnonce"'), 'account claim form');
+$_POST = $_REQUEST = ['email' => $email, '_wpnonce' => wp_create_nonce('kura_claim')];
+ob_start();
+do_action('admin_post_kura_authorize');
+$page = ob_get_clean();
+check(preg_match('/<code>([A-Za-z0-9_-]{43})<\/code>/', $page, $matches) === 1, 'claim code');
+$code = $matches[1];
 $_POST = $_REQUEST = [];
+echo wp_json_encode(['code' => $code]) . "\n";
 $wire = json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR);
 $request = new \WP_REST_Request('POST', '/kura/v1/redeem');
 $request->set_body($wire['body']);
@@ -125,38 +134,36 @@ $response = rest_do_request($request);
 check($response->get_status() === 200, 'Kura signature and redemption');
 echo wp_json_encode($response->get_data()) . "\n";
 check(rest_do_request($request)->get_status() === 401, 'cross-runtime replay');
-foreach (['site'=>'other','callback'=>'https://wrong.invalid','client'=>'wrong','started'=>1] as $key=>$value) {
-    check(issue(state([$key=>$value] + $base)) === null, "invalid $key");
-}
-$input = ['code'=>issue($state), 'state'=>$state, 'verifier'=>$verifier, 'time'=>time()];
+$input = ['code'=>issue($email), 'email'=>$email, 'time'=>time()];
 check(!empty($input['code']), 'issue');
 check(redeem($input, false)->get_status() !== 200, 'unsigned');
-foreach (['verifier'=>encode(random_bytes(32)), 'state'=>state(['nonce'=>encode(random_bytes(32))]+$base), 'time'=>1] as $key=>$value) {
+foreach (['email'=>'wrong@example.invalid', 'time'=>1, 'code'=>encode(random_bytes(32))] as $key=>$value) {
     check(redeem([$key=>$value]+$input)->get_status() === 401, "wrong $key");
 }
+$input['email'] = ' READER@EXAMPLE.INVALID ';
 check(redeem($input)->get_data() === ['site'=>'fixture','user_id'=>1], 'verified subject');
 check(redeem($input)->get_status() === 401, 'replay');
-$input['code'] = issue($state);
+$input['code'] = issue($email);
 $table = table();
 check((int)$wpdb->get_var("SELECT expires-UNIX_TIMESTAMP() FROM $table") >= 89, '90 second lifetime');
 $wpdb->query("UPDATE $table SET expires=UNIX_TIMESTAMP()");
 check(redeem($input)->get_status() === 401, 'expiry');
-$input['code'] = issue($state);
+$input['code'] = issue($email);
 wp_set_password(wp_generate_password(32), 1);
 check(redeem($input)->get_status() === 401, 'password reset');
 wp_set_current_user(0);
 wp_set_current_user(1);
 fresh_browser();
-$input['code'] = issue($state);
+$input['code'] = issue($email);
 wp_update_user(['ID' => 1, 'display_name' => 'Updated fixture']);
 check(redeem($input)->get_status() === 401, 'profile change');
-$input['code'] = issue($state);
+$input['code'] = issue($email);
 check(!empty($input['code']), 'pending code before revocation');
 $sessions = \WP_Session_Tokens::get_instance(1);
 $sessions->create(time() + 600);
 $sessions->destroy_all();
 check(redeem($input)->get_status() === 401, 'session revocation');
-check(issue($state) === null, 'revoked browser cannot confirm');
+check(issue($email) === null, 'revoked browser cannot confirm');
 putenv('PROOF_KEY=' . KURA_IDENTITY_KEY);
 $sessions->create(time() + 600);
 foreach (['INSERT INTO', 'DELETE c FROM'] as $boundary) {
@@ -177,7 +184,7 @@ foreach (['INSERT INTO', 'DELETE c FROM'] as $boundary) {
         return $sql;
     };
     add_filter('query', $barrier);
-    $input['code'] = issue($state);
+    $input['code'] = issue($email);
     $accepted = $input['code'] !== null && redeem($input)->get_status() === 200;
     remove_filter('query', $barrier);
     if ($boundary === 'DELETE c FROM') {
@@ -190,7 +197,7 @@ foreach (['INSERT INTO', 'DELETE c FROM'] as $boundary) {
 fwrite(STDERR, 'Session lifecycle: confirmation ' . $outcomes[0] . ', pending redemption ' . $outcomes[1] . "\n");
 check($outcomes === ['denied', 'denied'], 'revoked session lifecycle');
 fresh_browser();
-$input['code'] = issue($state);
+$input['code'] = issue($email);
 check(!empty($input['code']), 'fresh browser after revocation');
 foreach ([0,1] as $i) {
     $processes[$i] = proc_open([PHP_BINARY, __FILE__, (string)$i], [['pipe','r'],['pipe','w'],STDERR], $pipes);

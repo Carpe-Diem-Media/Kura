@@ -11,6 +11,7 @@ defmodule Kura.FoundationTest do
            ]
 
     assert Enum.sort(Ash.Domain.Info.resources(Kura.Accounts)) == [
+             Kura.Accounts.Login,
              Kura.Accounts.Token,
              Kura.Accounts.User
            ]

@@ -25,6 +25,9 @@ defmodule Kura.Accounts.User do
     check_constraints do
       check_constraint :wp_user_id, "positive_wp_user_id", check: "wp_user_id > 0"
 
+      check_constraint :source_site, "paired_store_identity",
+        check: "(source_site IS NULL) = (wp_user_id IS NULL)"
+
       check_constraint :status, "account_status",
         check:
           "(status = 'active' AND disabled_at IS NULL) OR (status = 'disabled' AND disabled_at IS NOT NULL)"
@@ -58,6 +61,17 @@ defmodule Kura.Accounts.User do
       prepare build(lock: "FOR UPDATE")
     end
 
+    create :activate do
+      accept []
+    end
+
+    update :claim_store do
+      accept [:email, :display_name, :last_security_revision]
+      change filter(expr(is_nil(wp_user_id) and status == :active))
+      change set_attribute(:source_site, actor(:source_site))
+      change set_attribute(:wp_user_id, actor(:wp_user_id))
+    end
+
     create :register_verified do
       accept [:email, :display_name, :last_security_revision]
       change set_attribute(:source_site, actor(:source_site))
@@ -65,7 +79,7 @@ defmodule Kura.Accounts.User do
     end
 
     update :sync_profile do
-      accept [:email, :display_name, :last_security_revision]
+      accept [:email, :display_name, :last_security_revision, :store_disabled]
     end
 
     for action <- [:disable, :credential_reset] do
@@ -81,18 +95,9 @@ defmodule Kura.Accounts.User do
         end
 
         change after_action(fn _changeset, user, _context ->
-                 subject = AshAuthentication.user_to_subject(user)
-
-                 case Ash.bulk_update(
-                        Kura.Accounts.Token,
-                        :revoke_all_stored_for_subject,
-                        %{subject: subject},
-                        strategy: [:atomic],
-                        context: %{private: %{ash_authentication?: true}},
-                        return_errors?: true
-                      ) do
-                   %{status: :success} -> {:ok, user}
-                   %{errors: errors} -> {:error, errors}
+                 case Kura.Accounts.Token.revoke_all(user) do
+                   :ok -> {:ok, user}
+                   error -> error
                  end
                end)
       end
@@ -112,11 +117,16 @@ defmodule Kura.Accounts.User do
       authorize_if AshAuthentication.Checks.AshAuthenticationInteraction
     end
 
-    policy action([:register_verified, :for_session]) do
+    policy action([:register_verified, :for_session, :claim_store]) do
       authorize_if Kura.Accounts.VerifiedEvent
     end
 
-    policy action([:disable, :reactivate, :credential_reset, :sync_profile]) do
+    policy action([:disable, :reactivate, :credential_reset]) do
+      forbid_unless Kura.Accounts.SecurityAction
+      authorize_if expr(id == ^actor(:user_id))
+    end
+
+    policy action(:sync_profile) do
       forbid_unless Kura.Accounts.VerifiedEvent
       authorize_if expr(wp_user_id == ^actor(:wp_user_id) and source_site == ^actor(:source_site))
     end
@@ -124,14 +134,15 @@ defmodule Kura.Accounts.User do
 
   attributes do
     uuid_v7_primary_key :id
-    attribute :source_site, :string, allow_nil?: false
+    attribute :source_site, :string
 
-    attribute :wp_user_id, :integer,
-      allow_nil?: false,
-      constraints: [min: 1, max: 9_223_372_036_854_775_807]
+    attribute :wp_user_id, :integer, constraints: [min: 1, max: 9_223_372_036_854_775_807]
 
+    # Contact supplied by the store. Authentication uses Login.email exclusively.
     attribute :email, :ci_string, sensitive?: true
     attribute :display_name, :string, sensitive?: true
+    attribute :store_disabled, :boolean, allow_nil?: false, default: false
+    attribute :legacy_store_disabled_at, :utc_datetime_usec, writable?: false
     attribute :security_changed_at, :utc_datetime_usec
 
     attribute :last_security_revision, :integer,
