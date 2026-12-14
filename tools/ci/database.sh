@@ -54,6 +54,10 @@ schema() {
   docker exec "$POSTGRES_CONTAINER" pg_dump -U kura_test -d kura_test --schema-only |
     sed -E '/^\\(un)?restrict /d'
 }
+# Run the upgrade with synthetic readers in the SQL sandbox before the normal
+# empty migration lifecycle. The sandbox discards its rows and DDL together.
+mix ecto.migrate --no-compile --to 20261213200148
+mix test --no-compile --only store_upgrade --trace test/sync_apply_test.exs
 time mix ash.migrate
 schema > "$RUNNER_TEMP/initial.sql"
 time mix ecto.rollback --all --no-compile

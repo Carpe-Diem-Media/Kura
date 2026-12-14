@@ -142,6 +142,7 @@ defmodule Kura.Accounts.User do
     attribute :email, :ci_string, sensitive?: true
     attribute :display_name, :string, sensitive?: true
     attribute :store_disabled, :boolean, allow_nil?: false, default: false
+    attribute :legacy_store_disabled_at, :utc_datetime_usec, writable?: false
     attribute :security_changed_at, :utc_datetime_usec
 
     attribute :last_security_revision, :integer,

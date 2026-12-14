@@ -162,6 +162,158 @@ defmodule Kura.SyncApplyTest do
     end)
   end
 
+  @tag :store_upgrade
+  test "populated upgrade distinguishes a store disable from an ambiguous restriction" do
+    # Only the old columns exist when hosted TEST reaches this point.
+    [owner, active, ambiguous] =
+      for wp_id <- [17, 18, 19] do
+        [[id]] =
+          Repo.query!(
+            """
+            INSERT INTO users (source_site, wp_user_id, last_security_revision)
+            VALUES ('fixture', $1, 2) RETURNING id
+            """,
+            [wp_id]
+          ).rows
+
+        Ecto.UUID.load!(id)
+      end
+
+    scope = scope()
+    attrs = %{user_id: owner, scope_id: scope, reason: "verified", correlation_ref: "original"}
+
+    [purchase, returned] =
+      for {order_id, item_id} <- [{42, 30}, {40, 28}] do
+        Ash.create!(
+          Entitlement,
+          Map.merge(attrs, %{wp_order_id: order_id, wp_order_item_id: item_id}),
+          action: :grant_purchase,
+          actor: actor(:grant_purchase, :integration)
+        )
+      end
+
+    Ash.update!(returned, %{reason: "verified refund", correlation_ref: "prior refund"},
+      action: :revoke,
+      actor: actor(:revoke, :integration)
+    )
+
+    manual =
+      Ash.create!(Entitlement, Map.put(attrs, :source_ref, "gift"),
+        action: :grant_manual,
+        actor: actor(:grant_manual)
+      )
+
+    audit = Repo.query!("SELECT * FROM entitlement_changes ORDER BY id").rows
+    assert length(audit) == 4
+
+    reader = %User{id: owner, source_site: "fixture", wp_user_id: 17}
+
+    {:ok, old, %{"jti" => jti}} =
+      AshAuthentication.Jwt.token_for_user(
+        reader,
+        %{"kura_issuer" => "fixture", "kura_audience" => "reader-api"},
+        purpose: :reader
+      )
+
+    :ok = Kura.Accounts.Token.revoke_all(reader)
+
+    Repo.query!(
+      """
+      UPDATE users SET status = 'disabled', disabled_at = '2025-05-02 12:00:00.001',
+        security_changed_at = '2025-05-02 12:00:00'
+      WHERE id IN ($1, $2)
+      """,
+      [Ecto.UUID.dump!(owner), Ecto.UUID.dump!(ambiguous)]
+    )
+
+    Repo.query!("""
+    INSERT INTO integration_events (source_site, external_event_id, event_type, wp_user_id,
+      payload_hash, status, attempt_count, processed_at)
+    VALUES ('fixture', gen_random_uuid(), 'account.changed', 17, repeat('a',64), 'applied', 1, '2025-05-02 12:00:01'),
+           ('other', gen_random_uuid(), 'account.changed', 19, repeat('b',64), 'applied', 1, '2025-05-02 12:00:01')
+    """)
+
+    # The sandbox owns one connection. Ecto's usual separate lock connection
+    # cannot be checked out here. Only this test runs during the upgrade.
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        versions =
+          Ecto.Migrator.run(Repo, :up, to: 20_261_214_124_342, migration_lock: false, log: false)
+
+        assert 20_261_214_124_342 in versions
+      end)
+
+    assert log =~ "retained 1 disabled store reader"
+
+    assert %{status: :active, store_disabled: false, wp_user_id: 18} =
+             Ash.get!(User, active, authorize?: false)
+
+    assert %{
+             status: :disabled,
+             disabled_at: ~U[2025-05-02 12:00:00.001000Z],
+             legacy_store_disabled_at: nil
+           } =
+             Ash.get!(User, ambiguous, authorize?: false)
+
+    assert %{
+             status: :active,
+             disabled_at: nil,
+             store_disabled: true,
+             last_security_revision: 2,
+             security_changed_at: ~U[2025-05-02 12:00:00.000000Z],
+             legacy_store_disabled_at: ~U[2025-05-02 12:00:00.001000Z],
+             source_site: "fixture",
+             wp_user_id: 17
+           } = Ash.get!(User, owner, authorize?: false)
+
+    assert audit == Repo.query!("SELECT * FROM entitlement_changes ORDER BY id").rows
+
+    assert {:ok, %{account_id: ^active}} =
+             TestClaim.claim(18, TestClaim.challenge("active@example.invalid"))
+
+    assert :error = TestClaim.claim(19, TestClaim.challenge("ambiguous@example.invalid"))
+    assert :error = Session.authenticate(old)
+    assert :error = TestClaim.claim(17)
+
+    disabled = Map.merge(account(), %{"security_revision" => 2, "access" => "disabled"})
+
+    assert event("account.changed", 17, %{"complete" => true, "account" => disabled}).status ==
+             :applied
+
+    reactivated =
+      Map.merge(account(), %{"security_revision" => 3, "reactivated_at_revision" => 3})
+
+    assert %{status: :rejected, last_error_code: "reactivation_not_verified"} =
+             event("order.changed", 43, Map.put(order(scope), "account", reactivated))
+
+    assert Repo.query!("SELECT count(*) FROM entitlements WHERE wp_order_id = 43").rows == [[0]]
+
+    assert event("account.changed", 17, %{"complete" => true, "account" => reactivated}).status ==
+             :applied
+
+    assert {:ok, %{account_id: ^owner, access_token: token}} = TestClaim.claim(17)
+    assert {:ok, %{id: ^owner, last_security_revision: 3} = user} = Session.authenticate(token)
+    assert :error = Session.authenticate(old)
+    assert [["revocation"]] = Repo.query!("SELECT purpose FROM tokens WHERE jti = $1", [jti]).rows
+
+    assert %{user_id: ^owner, status: :revoked, source_ref: "order:40:item:28"} =
+             Ash.get!(Entitlement, returned.id, authorize?: false)
+
+    assert %{user_id: ^owner, status: :active, source_ref: "order:42:item:30"} =
+             Ash.get!(Entitlement, purchase.id, authorize?: false)
+
+    assert event("order.changed", 42, refund(Map.put(order(scope), "account", reactivated))).status ==
+             :applied
+
+    assert %{user_id: ^owner, status: :revoked} =
+             Ash.get!(Entitlement, purchase.id, authorize?: false)
+
+    assert %{user_id: ^owner, status: :active} =
+             Ash.get!(Entitlement, manual.id, authorize?: false)
+
+    assert {:ok, %{publications: [_]}} = Kura.Library.Reader.snapshot(user)
+  end
+
   test "native reauthentication reads a claimed purchase without WordPress and refund keeps the original owner" do
     scope = scope()
     assert event("order.changed", 42, order(scope)).status == :applied

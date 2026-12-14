@@ -68,6 +68,10 @@ devcore-project run test -- bash -c 'cd backend && mix check'
 
 DevCore provisions both databases. [Kura CI](docs/development/ci.md) runs the full migration lifecycle on a disposable hosted database and audits the locked packages separately. For schema changes, run `mix ash.codegen change_name --dry-run` then `mix ash.codegen change_name` in the same DEV wrapper. Review migrations and snapshots together before applying them. Never reset a shared database.
 
+Hosted TEST runs the populated account upgrade before the full suite. It migrates through `20261213200148`, seeds synthetic readers and grants in the SQL sandbox, then runs the native login migrations with `mix test --only store_upgrade test/sync_apply_test.exs`. The sandbox discards those changes. Do not roll back a shared database to run this test.
+
+The upgrade moves a legacy disable to `store_disabled` only when the security revision, timestamps and an applied pre-pivot account receipt for the same site and user support it. It preserves the original timestamp in `legacy_store_disabled_at`. The warning counts unresolved restrictions. Review disabled store-linked users without a login against the source records before activation. They remain disabled until reviewed.
+
 ## Bootstrap history
 
 The [script](docs/kura-bootstrap-v0.3.0.sh) generates each phase once. Do not rerun foundation in this checkout. Install generator archives separately before a fresh bootstrap. Igniter handles dependency installation and accepts the reviewed installer prompts with `--yes`. Req has no dedicated installer task.
