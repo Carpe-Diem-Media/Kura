@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 
 import 'catalogue.dart';
@@ -11,6 +12,11 @@ String randomId() {
   final random = Random.secure();
   return encode(List.generate(32, (_) => random.nextInt(256)));
 }
+
+const _acceptance = !kReleaseMode && bool.fromEnvironment('KURA_04D');
+const _callback = _acceptance
+    ? 'https://kura-04d-link.voelgoed.co.za/login'
+    : 'https://reader.invalid/login';
 
 class Login {
   final String verifier = randomId();
@@ -24,6 +30,9 @@ class Login {
       'KURA_WP_ORIGIN',
       defaultValue: 'https://wp.invalid',
     );
+    if (_acceptance) {
+      require(origin == 'https://kura-04d-wp.voelgoed.co.za');
+    }
     final url = Uri.parse(origin);
     require(
       url.isScheme('https') &&
@@ -35,9 +44,9 @@ class Login {
   }
 
   Json exchange(String callback) {
-    final match = RegExp(
-      r'^https://reader\.invalid/login#code=([A-Za-z0-9_-]{43})&state=([A-Za-z0-9_.-]+)$',
-    ).firstMatch(callback);
+    require(callback.startsWith(_callback));
+    final match = RegExp(r'^#code=([A-Za-z0-9_-]{43})&state=([A-Za-z0-9_.-]+)$')
+        .firstMatch(callback.substring(_callback.length));
     require(match != null && match.group(2) == state);
     return {'code': match!.group(1), 'state': state, 'verifier': verifier};
   }
@@ -60,7 +69,9 @@ class ReaderApi {
     String? installation,
   }) async {
     require(
-      origin.isScheme('https') &&
+      (!_acceptance ||
+              origin.toString() == 'https://kura-04d-api.voelgoed.co.za') &&
+          origin.isScheme('https') &&
           origin.userInfo.isEmpty &&
           origin.host.isNotEmpty,
     );

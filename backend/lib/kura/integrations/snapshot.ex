@@ -1,9 +1,18 @@
 defmodule Kura.Integrations.Snapshot do
-  # Only the isolated test build has an approved settlement and security authority.
-  if Application.compile_env(:kura, :snapshot_http) do
+  # Keep the test-only integration admin gate separate from development delivery.
+  if Application.compile_env(:kura, :development_build, false) ||
+       Application.compile_env(:kura, :snapshot_http) do
     alias Kura.Integrations.Receipts
 
     def fetch(event) do
+      case Application.get_env(:kura, :snapshot_http) ||
+             Application.get_env(:kura, :dev_snapshot_http) do
+        nil -> {:error, :authority_unavailable}
+        options -> request(event, options)
+      end
+    end
+
+    defp request(event, options) do
       time = Integer.to_string(System.system_time(:second))
       body = Jason.encode!(Receipts.message(event))
       key = Application.fetch_env!(:kura, :snapshot_key)
@@ -25,7 +34,7 @@ defmodule Kura.Integrations.Snapshot do
           receive_timeout: 5000,
           connect_options: [timeout: 2000],
           finch: [pool_timeout: 1000, request_timeout: 5000]
-        ] ++ Application.fetch_env!(:kura, :snapshot_http)
+        ] ++ options
 
       case Req.post(origin <> "/wp-json/kura/v1/snapshot", opts) do
         {:ok, %{status: 200, body: %{"complete" => true} = snapshot}} ->

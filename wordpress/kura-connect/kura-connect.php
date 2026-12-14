@@ -43,10 +43,22 @@ function install(): void {
 }
 register_activation_hook(__FILE__, __NAMESPACE__ . '\\install');
 
+function development_fixture(): bool {
+    return defined('KURA_04D') && KURA_04D === true
+        && defined('KURA_TEST_FIXTURE') && KURA_TEST_FIXTURE === true
+        && defined('WP_HTTP_BLOCK_EXTERNAL') && WP_HTTP_BLOCK_EXTERNAL
+        && wp_get_environment_type() === 'local'
+        && defined('KURA_SITE') && KURA_SITE === 'fixture'
+        && defined('KURA_API_ORIGIN') && KURA_API_ORIGIN === 'https://kura-04d-api.voelgoed.co.za'
+        && defined('KURA_WP_ORIGIN') && KURA_WP_ORIGIN === 'https://kura-04d-wp.voelgoed.co.za'
+        && KURA_WP_ORIGIN === home_url()
+        && defined('KURA_CALLBACK') && KURA_CALLBACK === 'https://kura-04d-link.voelgoed.co.za/login';
+}
+
 function configured(): bool {
     return defined('KURA_IDENTITY_KEY') && strlen(KURA_IDENTITY_KEY) >= 32
         && defined('KURA_SITE') && KURA_SITE !== ''
-        && defined('KURA_CALLBACK') && str_starts_with(KURA_CALLBACK, 'https://')
+        && defined('KURA_CALLBACK') && (KURA_CALLBACK === 'https://reader.invalid/login' || development_fixture())
         && defined('KURA_WP_ORIGIN') && KURA_WP_ORIGIN === home_url()
         && str_starts_with(KURA_WP_ORIGIN, 'https://');
 }

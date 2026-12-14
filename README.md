@@ -133,3 +133,25 @@ The isolated HPOS fixture runs the 03B checks, persists an order notification an
 The isolated WooCommerce fixture exercises the Kura integration page with the `kura_manage_integration` capability and a separate random operator key. Load an order ID to inspect exhausted deliveries and the last 20 backend receipts. Reconcile requests a fresh read. Replay requires a terminal receipt ID and creates a linked receipt. Owner correction moves all grants on the order to the verified WordPress owner. For Restore, enter the original WooCommerce order item ID. After verification, Kura restores revoked grants and clears blocks only on that line. If the line was withheld before delivery, Kura queues a fresh receipt and rechecks eligibility before granting access. Record a reason for each change. Check the order and receipt history before repeating an unconfirmed action.
 
 Only the fixture supplies the event and snapshot keys, security history and settlement evidence. Kura generates separate random test keys for each run. No production configuration enables this path. Real account authority, durable security history, approved gateway and guest rules, and staging proof of refunds and reconciliation remain release gates. Keep the identity and offline policies unchanged.
+
+## Isolated Android acceptance build
+
+The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing, trusted TLS and App Links association. Never point it at a production site. The test helper in `wordpress/tests/fixture-authority.php` supplies synthetic account and settlement evidence only for the isolated fixture. Do not install it as part of the plugin.
+
+Use site `fixture` (WordPress `KURA_SITE`, Phoenix `WORDPRESS_SITE_ID`). Set both servers' `KURA_WP_ORIGIN` to `https://kura-04d-wp.voelgoed.co.za` and `KURA_CALLBACK` to `https://kura-04d-link.voelgoed.co.za/login`. Set WordPress `KURA_API_ORIGIN` to `https://kura-04d-api.voelgoed.co.za`. Give the servers distinct shared random keys of at least 32 bytes each for `KURA_IDENTITY_KEY`, `KURA_MAPPING_KEY`, `KURA_EVENT_KEY` and `KURA_SNAPSHOT_KEY`. Keep the offline signing seed on Phoenix. Use only the corresponding public key in Flutter.
+
+After approval, opt in with the Phoenix DEV process variable `KURA_04D=true` and the WordPress boolean constant `KURA_04D`. WordPress also requires the exact home URL, local environment, `KURA_TEST_FIXTURE`, blocked external HTTP with narrowly permitted fixture traffic and the synthetic authority functions. Keep outbound mail, payments and third-party webhooks disabled. Use the existing notification and snapshot endpoints. The production build has no development snapshot authority.
+
+From `app/`, check both callback modes and build the local Android profile APK with the pinned Flutter SDK.
+
+```sh
+flutter test --no-pub test/callback_test.dart
+flutter test --no-pub --dart-define=KURA_04D=true --dart-define=KURA_WP_ORIGIN=https://kura-04d-wp.voelgoed.co.za test/callback_test.dart
+flutter build apk --profile --no-pub --target-platform android-arm64 \
+  --dart-define=KURA_04D=true \
+  --dart-define=KURA_WP_ORIGIN=https://kura-04d-wp.voelgoed.co.za \
+  --dart-define=KURA_API=https://kura-04d-api.voelgoed.co.za \
+  --dart-define=KURA_OFFLINE_PUBLIC_KEY="$KURA_OFFLINE_PUBLIC_KEY"
+```
+
+The Android debug/profile manifest uses the same opt-in as Dart. Release builds retain the reserved callback. The WooCommerce delivery proof above runs the disabled, invalid and enabled WordPress configuration checks in separate processes. Unset the development flag and restore the default APK when the exercise ends.
