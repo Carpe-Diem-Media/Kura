@@ -33,6 +33,7 @@ define('KURA_EVENT_KEY', $config['event_key'] ?? bin2hex(random_bytes(32)));
 define('KURA_SNAPSHOT_KEY', $config['snapshot_key'] ?? bin2hex(random_bytes(32)));
 define('KURA_MAPPING_KEY', bin2hex(random_bytes(32)));
 define('KURA_OPERATOR_KEY', bin2hex(random_bytes(32)));
+define('KURA_PUBLICATION_KEY', bin2hex(random_bytes(32)));
 define('KURA_API_ORIGIN', 'https://kura.invalid');
 $table_prefix = 'proof_';
 require ABSPATH . 'wp-settings.php';
@@ -445,3 +446,4 @@ repair_events();
 check(get_option('kura_order_marker_' . $retry) !== $previous && canonical_snapshot($event) === null,
     'lost sold evidence is visible and cannot authorize a change');
 echo "WooCommerce order reconciliation passed.\n";
+require __DIR__ . '/publications.php';

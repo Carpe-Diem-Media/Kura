@@ -3,8 +3,28 @@ defmodule Kura.Storage.R2 do
 
   def sign(key, now \\ DateTime.utc_now(:second)) do
     config = Application.get_env(:kura, :r2, [])
-    ttl = Keyword.get(config, :ttl, 900)
+    presign(config, key, now, :get, Keyword.get(config, :ttl, 900), [])
+  end
 
+  def sign_upload(key, size) do
+    reader = Application.get_env(:kura, :r2, [])
+    writer = Application.get_env(:kura, :r2_upload, [])
+
+    if Enum.all?(
+         [reader[:access_key_id], reader[:secret_access_key]],
+         &(is_binary(&1) and &1 != "")
+       ) and
+         writer[:access_key_id] != reader[:access_key_id] and
+         writer[:secret_access_key] != reader[:secret_access_key] do
+      config = Keyword.take(reader, [:endpoint, :bucket]) ++ writer
+      headers = [{"if-none-match", "*"}, {"content-length", Integer.to_string(size)}]
+      presign(config, key, DateTime.utc_now(:second), :put, 300, headers)
+    else
+      {:error, :unavailable}
+    end
+  end
+
+  defp presign(config, key, now, method, ttl, headers) do
     with %{endpoint: endpoint, bucket: bucket, access_key_id: access, secret_access_key: secret} <-
            Map.new(config),
          true <- Enum.all?([endpoint, bucket, access, secret], &(is_binary(&1) and &1 != "")),
@@ -18,7 +38,8 @@ defmodule Kura.Storage.R2 do
       uri =
         Req.Utils.aws_sigv4_url(
           url: endpoint <> path,
-          method: :get,
+          method: method,
+          headers: headers,
           service: :s3,
           region: "auto",
           datetime: now,

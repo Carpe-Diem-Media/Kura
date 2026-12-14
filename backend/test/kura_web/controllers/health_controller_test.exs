@@ -7,6 +7,7 @@ defmodule KuraWeb.HealthControllerTest do
     assert Enum.map(Phoenix.Router.routes(KuraWeb.Router), &{&1.verb, &1.path}) ==
              [
                post: "/v1/integrations/woocommerce/events",
+               post: "/v1/staff/publications",
                post: "/v1/staff/offer",
                post: "/v1/staff/integration",
                post: "/v1/auth/otp/request",

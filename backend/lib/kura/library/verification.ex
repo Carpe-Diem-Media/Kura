@@ -2,6 +2,9 @@ defmodule Kura.Library.Verification do
   @formats %{epub: "application/epub+zip", pdf: "application/pdf", mp3: "audio/mpeg"}
   @max_bytes 128 * 1024 * 1024
 
+  def mime_type(format), do: Map.fetch!(@formats, format)
+  def max_bytes, do: @max_bytes
+
   def inspect_object(%{size_bytes: size}) when size > @max_bytes, do: {:error, :unavailable}
 
   def inspect_object(file) do
