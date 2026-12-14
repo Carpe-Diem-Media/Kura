@@ -26,6 +26,7 @@ define('DISABLE_WP_CRON', true);
 define('KURA_SITE', 'fixture');
 define('WP_ENVIRONMENT_TYPE', 'local');
 define('KURA_TEST_FIXTURE', true);
+require_once __DIR__ . '/fixture-authority.php';
 $bridge = !WP_INSTALLING && getenv('KURA_BRIDGE') === '1';
 $config = $bridge ? json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR) : [];
 define('KURA_EVENT_KEY', $config['event_key'] ?? bin2hex(random_bytes(32)));
@@ -213,18 +214,6 @@ check(!$pending && !str_contains($html, 'Withdrawal pending') && !str_contains($
 check(purchase_snapshot(first_item($retry)) === $sold, 'historical bundle survives confirmed removal');
 echo "WooCommerce administration recovery passed.\n";
 
-// These authorities exist only in this network-isolated synthetic fixture.
-function fixture_account(int $id): ?array {
-    $user = get_userdata($id);
-    if (!$user || !get_user_meta($id, '_kura_fixture_revision', true)) return null;
-    return ['wp_user_id' => $id, 'email' => $user->user_email, 'display_name' => $user->display_name,
-        'security_revision' => (int) get_user_meta($id, '_kura_fixture_revision', true),
-        'access' => get_user_meta($id, '_kura_fixture_access', true),
-        'reactivated_at_revision' => (int) get_user_meta($id, '_kura_fixture_reactivated', true)];
-}
-function fixture_settled($order): bool {
-    return $order->get_meta('_kura_fixture_settlement') === 'verified';
-}
 update_user_meta(1, '_kura_fixture_revision', 1);
 update_user_meta(1, '_kura_fixture_access', 'active');
 $paid = wc_get_order($retry);

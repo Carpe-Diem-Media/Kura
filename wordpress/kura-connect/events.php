@@ -171,7 +171,8 @@ foreach (['profile_update', 'deleted_user', 'wp_set_password'] as $hook) {
 function fixture_enabled(): bool {
     return function_exists(__NAMESPACE__ . '\\fixture_settled') && function_exists(__NAMESPACE__ . '\\fixture_account')
         && defined('KURA_TEST_FIXTURE') && KURA_TEST_FIXTURE === true && defined('WP_HTTP_BLOCK_EXTERNAL') && WP_HTTP_BLOCK_EXTERNAL
-        && defined('KURA_SITE') && KURA_SITE === 'fixture' && defined('KURA_API_ORIGIN') && KURA_API_ORIGIN === 'https://kura.invalid'
+        && defined('KURA_SITE') && KURA_SITE === 'fixture' && defined('KURA_API_ORIGIN')
+        && (KURA_API_ORIGIN === 'https://kura.invalid' || development_fixture())
         && wp_get_environment_type() === 'local';
 }
 function snapshot_account(int $id): ?array {

@@ -30,6 +30,8 @@ if config_env() == :dev do
             "TOKEN_SIGNING_SECRET",
             "WORDPRESS_SITE_ID",
             "KURA_IDENTITY_KEY",
+            "KURA_EVENT_KEY",
+            "KURA_SNAPSHOT_KEY",
             "KURA_MAPPING_KEY",
             "KURA_WP_ORIGIN",
             "KURA_CALLBACK",
@@ -58,11 +60,7 @@ if config_env() == :dev do
   config :kura, :offline_fixture_seed, get.("KURA_OFFLINE_FIXTURE_SEED")
   config :kura, :mapping_key, get.("KURA_MAPPING_KEY")
 
-  config :kura, :identity, %{
-    key: get.("KURA_IDENTITY_KEY"),
-    origin: get.("KURA_WP_ORIGIN"),
-    callback: get.("KURA_CALLBACK")
-  }
+  config :kura, Kura.DevelopmentFixture.settings(get, System.get_env("KURA_04D") == "true")
 
   ephemeral = fn -> Base.encode64(:crypto.strong_rand_bytes(64)) end
   config :kura, KuraWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4015"))]

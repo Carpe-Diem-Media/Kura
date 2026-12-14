@@ -155,6 +155,30 @@ defmodule Kura.ReceiptTest do
     end
   end
 
+  test "known-order repair requires authority and accepts the opted-in development transport" do
+    test_options = Application.fetch_env!(:kura, :snapshot_http)
+
+    on_exit(fn ->
+      Application.put_env(:kura, :snapshot_http, test_options)
+      Application.delete_env(:kura, :dev_snapshot_http)
+    end)
+
+    Application.delete_env(:kura, :snapshot_http)
+
+    Repo.query!("""
+    INSERT INTO order_syncs (source_site, wp_order_id, last_synced_at)
+    VALUES ('fixture', 12, now() - interval '2 days')
+    """)
+
+    assert {:error, :authority_unavailable} = Snapshot.fetch(%{})
+    assert :ok = Worker.repair()
+    assert [] = Repo.all(IntegrationEvent)
+
+    Application.put_env(:kura, :dev_snapshot_http, [])
+    assert :ok = Worker.repair()
+    assert [%{wp_order_id: 12}] = Repo.all(IntegrationEvent)
+  end
+
   test "bounded order scans resume without multiplying pending jobs or replaying terminal failures" do
     Repo.query!("""
     INSERT INTO order_syncs (source_site, wp_order_id, last_synced_at)
