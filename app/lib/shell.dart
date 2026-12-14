@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
+import 'branding.dart';
 import 'downloads.dart';
 import 'catalogue.dart';
 import 'session.dart';
@@ -45,7 +46,7 @@ class _LibraryShellState extends State<LibraryShell> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.account, downloads]),
     builder: (context, _) => Scaffold(
-      appBar: AppBar(title: const Text('Kura')),
+      appBar: AppBar(title: const KuraLogo()),
       body: SafeArea(
         child: switch (destination) {
           0 => home(),
@@ -594,7 +595,7 @@ class AccountControls extends StatelessWidget {
               child: Text(t('Retry sign-out', 'Probeer weer afmeld')),
             )
           else if (model.status == Status.clearing)
-            const LinearProgressIndicator()
+            Center(child: KuraLoading(af: af, size: 48))
           else if (signingIn)
             OutlinedButton(
               onPressed: model.cancel,

@@ -1,3 +1,5 @@
+<img src="app/assets/brand/kura-logo-horizontal.svg" alt="Kura" width="300">
+
 # Kura
 
 Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. The local Kura Connect proof exchanges WordPress browser sign-in for a revocable reader bearer. Purchase synchronization and production activation remain deferred.
