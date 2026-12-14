@@ -2,7 +2,7 @@
 
 Kura is the Elixir API for a Flutter publication reader. Phoenix serves HTTP, Ash owns the domain actions and policies, and AshPostgres stores data in PostgreSQL. The local Kura Connect proof exchanges WordPress browser sign-in for a revocable reader bearer. Purchase synchronization and production activation remain deferred.
 
-The [Flutter app](app/README.md) has two entry points. Run `flutter run` from `app/` for the fixture library or `flutter run -t lib/lab.dart` for the standalone reader lab.
+The [Flutter app](app/README.md) has two entry points. Run `flutter run` from `app/` for the fixture library with [protected offline downloads](app/README.md#protected-downloads) or `flutter run -t lib/lab.dart` for the standalone reader lab.
 
 ## Prerequisites
 
@@ -92,7 +92,7 @@ For an approved synthetic development setup, keep `KURA_OFFLINE_FIXTURE_SEED` (b
 
 The signed authorization binds an account and installation for 30 days. Renew online after checking current rights. Expiry locks offline access until renewal. Permanent purchases remain owned unless legitimately revoked. Keep a valid snapshot during transient failures. Once the device confirms loss of effective access, invalidate the affected scopes. Another active grant can preserve access. A disconnected device cannot receive immediate revocations.
 
-The Ed25519 proof runs only in test support. Production authentication remains a separate KURA-03 decision. Clock rollback must never extend authorization. Clock anomaly handling and physical-device protection still need validation.
+The Flutter library verifies the Ed25519 proof on refresh and restart. Use synthetic fixtures until production sign-in and signing configuration are approved. Clock rollback must never extend authorization. Clock anomaly handling and physical-device protection still need validation.
 
 The approved baseline requires OS-protected app-private storage, secure credentials, account isolation, integrity checks and no export. Verify protection on devices in KURA-04 and confirm any additional encryption or DRM required by publishing rights before release.
 

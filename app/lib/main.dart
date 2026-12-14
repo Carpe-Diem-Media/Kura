@@ -3,16 +3,24 @@ import 'dart:io';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
+import 'downloads.dart';
 import 'reader_api.dart';
+import 'session.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'za.co.kura.reader_lab.audio',
+    androidNotificationChannelName: 'Kura',
+    androidNotificationOngoing: true,
+  );
   runApp(const Reader());
 }
 
@@ -24,6 +32,7 @@ class Reader extends StatefulWidget {
 
 class _ReaderState extends State<Reader> {
   Account? account;
+  ReaderSession? session;
   bool failed = false;
   bool af = false;
   StreamSubscription<String>? links;
@@ -62,7 +71,11 @@ class _ReaderState extends State<Reader> {
         const String.fromEnvironment('KURA_OFFLINE_PUBLIC_KEY'),
         () => DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
+      final downloads = Downloads(model, library);
+      await downloads.init();
       await model.restore();
+      downloads.reconcile();
+      session = ReaderSession(downloads);
       if (!mounted) return;
       links = AppLinks().stringLinkStream.listen(
         model.callback,
@@ -88,6 +101,8 @@ class _ReaderState extends State<Reader> {
     clock?.cancel();
     links?.cancel();
     lifecycle?.dispose();
+    session?.dispose();
+    session?.downloads.dispose();
     account?.dispose();
     super.dispose();
   }
@@ -111,7 +126,7 @@ class _ReaderState extends State<Reader> {
       ),
       body: SafeArea(
         child: account != null
-            ? Shelf(account!, af)
+            ? Shelf(account!, af, session: session)
             : Center(
                 child: failed
                     ? FilledButton(
@@ -128,7 +143,8 @@ class _ReaderState extends State<Reader> {
 class Shelf extends StatelessWidget {
   final Account model;
   final bool af;
-  const Shelf(this.model, this.af, {super.key});
+  final ReaderSession? session;
+  const Shelf(this.model, this.af, {super.key, this.session});
   String t(String en, String alternate) => af ? alternate : en;
 
   String get message => switch (model.status) {
@@ -188,7 +204,7 @@ class Shelf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: model,
+    listenable: Listenable.merge([model, session?.downloads]),
     builder: (context, _) {
       final signingIn = model.phase == Phase.signingIn;
       final books = model.books;
@@ -247,6 +263,15 @@ class Shelf extends StatelessWidget {
           const SizedBox(height: 24),
           if (model.authorized && books.isEmpty)
             Text(t('Your library is empty.', 'Jou biblioteek is leeg.')),
+          if (model.phase == Phase.locked && model.account != null)
+            Text(t('Downloads locked', 'Aflaaie gesluit')),
+          if (session?.downloads.storageError == true)
+            Text(
+              t(
+                'Check storage space and retry.',
+                'Gaan bergingspasie na en probeer weer.',
+              ),
+            ),
           for (final book in books) ...[
             const Divider(),
             ListTile(
@@ -263,9 +288,57 @@ class Shelf extends StatelessWidget {
                     .join(', '),
               ),
             ),
+            if (session != null)
+              for (final scope in book['scopes'] as List)
+                if (scope['file'] != null)
+                  actions(
+                    context,
+                    PublicationFile(model.enrollment!, scope),
+                    book['title'],
+                  ),
           ],
         ],
       );
     },
   );
+
+  Widget actions(BuildContext context, PublicationFile file, String title) {
+    final downloads = session!.downloads;
+    final job = downloads.jobs[file.key];
+    final stage = job?.stage;
+    final audio = file.format == 'mp3';
+    final format = file.format.toUpperCase();
+    Widget button(String label, VoidCallback? callback) =>
+        TextButton(onPressed: callback, child: Text('$label $format'));
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (stage == Stage.ready)
+          button(
+            audio ? t('Listen', 'Luister') : t('Read', 'Lees'),
+            () => session!.open(context, file, title, af),
+          )
+        else if (stage == Stage.queued || stage == Stage.downloading) ...[
+          Text('${job!.bytes * 100 ~/ file.size}%'),
+          button(t('Pause', 'Pouse'), () => downloads.pause(file.key)),
+        ] else if (stage == Stage.verifying)
+          Text(t('Verifying…', 'Word nagegaan…'))
+        else if (stage == Stage.locked)
+          Text(t('Locked', 'Gesluit'))
+        else if (stage != Stage.removed) ...[
+          if (stage == Stage.failed)
+            Text(t('Download failed.', 'Aflaai het misluk.')),
+          button(
+            job == null ? t('Download', 'Laai af') : t('Retry', 'Probeer weer'),
+            model.onlineSession ? () => downloads.start(file) : null,
+          ),
+        ],
+        if (job != null)
+          button(
+            t('Remove download', 'Verwyder aflaai'),
+            () => downloads.remove(file.key),
+          ),
+      ],
+    );
+  }
 }

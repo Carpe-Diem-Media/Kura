@@ -193,12 +193,14 @@ class Reading extends StatefulWidget {
     this.initial,
     this.save,
     this.watch, {
+    this.af = true,
     super.key,
   });
   final Publication publication;
   final Locator? initial;
   final Future<void> Function(String) save;
   final Stopwatch watch;
+  final bool af;
   @override
   State<Reading> createState() => _ReadingState();
 }
@@ -283,13 +285,13 @@ class _ReadingState extends State<Reading> {
     appBar: AppBar(
       actions: [
         IconButton(
-          tooltip: 'Inhoud',
+          tooltip: widget.af ? 'Inhoud' : 'Contents',
           onPressed: contents,
           icon: const Icon(Icons.toc),
         ),
         if (!widget.publication.conformsToReadiumPDF) ...[
           IconButton(
-            tooltip: 'Lettergrootte',
+            tooltip: widget.af ? 'Lettergrootte' : 'Font size',
             onPressed: () {
               size = size >= 1.6 ? 1 : size + .3;
               preferences();
@@ -297,7 +299,7 @@ class _ReadingState extends State<Reading> {
             icon: const Icon(Icons.text_fields),
           ),
           IconButton(
-            tooltip: 'Nagmodus',
+            tooltip: widget.af ? 'Nagmodus' : 'Night mode',
             onPressed: () {
               dark = !dark;
               preferences();
@@ -309,17 +311,23 @@ class _ReadingState extends State<Reading> {
     ),
     body: SafeArea(
       child: failed
-          ? const Center(
+          ? Center(
               child: Text(
-                'Kan nie die boek oopmaak nie. Gaan terug en probeer weer.',
+                widget.af
+                    ? 'Kan nie die boek oopmaak nie. Gaan terug en probeer weer.'
+                    : 'Could not open this book. Go back and try again.',
               ),
             )
           : ReadiumReaderWidget(
               publication: widget.publication,
               initialLocator: widget.initial,
               allowScreenReaderNavigation: true,
-              goBackwardSemanticLabel: 'Vorige bladsy',
-              goForwardSemanticLabel: 'Volgende bladsy',
+              goBackwardSemanticLabel: widget.af
+                  ? 'Vorige bladsy'
+                  : 'Previous page',
+              goForwardSemanticLabel: widget.af
+                  ? 'Volgende bladsy'
+                  : 'Next page',
               loadingWidget: const Center(child: CircularProgressIndicator()),
             ),
     ),
@@ -328,12 +336,12 @@ class _ReadingState extends State<Reading> {
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           IconButton(
-            tooltip: 'Vorige',
+            tooltip: widget.af ? 'Vorige' : 'Previous',
             onPressed: reader.goBackward,
             icon: const Icon(Icons.arrow_back),
           ),
           IconButton(
-            tooltip: 'Volgende',
+            tooltip: widget.af ? 'Volgende' : 'Next',
             onPressed: reader.goForward,
             icon: const Icon(Icons.arrow_forward),
           ),
@@ -344,8 +352,15 @@ class _ReadingState extends State<Reading> {
 }
 
 class Listening extends StatefulWidget {
-  const Listening(this.player, this.save, this.title, {super.key});
+  const Listening(
+    this.player,
+    this.save,
+    this.title, {
+    super.key,
+    this.af = true,
+  });
   final String title;
+  final bool af;
   final AudioPlayer player;
   final Future<void> Function(String) save;
   @override
@@ -419,7 +434,9 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
               stream: player.playingStream,
               builder: (_, snapshot) => IconButton.filled(
                 iconSize: 48,
-                tooltip: player.playing ? 'Pouse' : 'Speel',
+                tooltip: player.playing
+                    ? (widget.af ? 'Pouse' : 'Pause')
+                    : (widget.af ? 'Speel' : 'Play'),
                 onPressed: player.playing ? player.pause : player.play,
                 icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
               ),
