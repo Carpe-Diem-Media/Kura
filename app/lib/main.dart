@@ -1,27 +1,96 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:app_links/app_links.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_readium/flutter_readium.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import 'library.dart';
+import 'account.dart';
+import 'reader_api.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'za.co.kura.reader_lab.audio',
-    androidNotificationChannelName: 'Kura Leeslab',
-    androidNotificationOngoing: true,
-  );
-  runApp(const Lab());
+  runApp(const Reader());
 }
 
-class Lab extends StatelessWidget {
-  const Lab({super.key});
+class Reader extends StatefulWidget {
+  const Reader({super.key});
+  @override
+  State<Reader> createState() => _ReaderState();
+}
+
+class _ReaderState extends State<Reader> {
+  Account? account;
+  bool failed = false;
+  bool af = false;
+  StreamSubscription<String>? links;
+  AppLifecycleListener? lifecycle;
+  Timer? clock;
+
+  @override
+  void initState() {
+    super.initState();
+    af = WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'af';
+    open();
+  }
+
+  Future<void> open() async {
+    setState(() => failed = false);
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final library = await Directory('${dir.path}/KuraLibrary')
+          .create(recursive: true);
+      final db = await openDatabase('${library.path}/kura.sqlite');
+      final model = Account(
+        ReaderApi(
+          Uri.parse(
+            const String.fromEnvironment(
+              'KURA_API',
+              defaultValue: 'https://api.invalid',
+            ),
+          ),
+        ),
+        db,
+        const FlutterSecureStorage(
+          iOptions: IOSOptions(
+            accessibility: KeychainAccessibility.unlocked_this_device,
+          ),
+        ),
+        const String.fromEnvironment('KURA_OFFLINE_PUBLIC_KEY'),
+        () => DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      );
+      await model.restore();
+      if (!mounted) return;
+      links = AppLinks().stringLinkStream.listen(
+        model.callback,
+        onError: (_) => model.cancel(failed: true),
+      );
+      lifecycle = AppLifecycleListener(
+        onResume: model.refresh,
+        onPause: model.checkTime,
+      );
+      clock = Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => model.checkTime(),
+      );
+      setState(() => account = model);
+      WidgetsBinding.instance.addPostFrameCallback((_) => model.refresh());
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    clock?.cancel();
+    links?.cancel();
+    lifecycle?.dispose();
+    account?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -29,420 +98,174 @@ class Lab extends StatelessWidget {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff15584e)),
       scaffoldBackgroundColor: const Color(0xfffaf8f1),
-      appBarTheme: const AppBarTheme(backgroundColor: Color(0xfffaf8f1)),
     ),
-    home: const Shelf(),
+    home: Scaffold(
+      appBar: AppBar(
+        title: const Text('Kura'),
+        actions: [
+          TextButton(
+            onPressed: () => setState(() => af = !af),
+            child: Text(af ? 'English' : 'Afrikaans'),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: account != null
+            ? Shelf(account!, af)
+            : Center(
+                child: failed
+                    ? FilledButton(
+                        onPressed: open,
+                        child: Text(af ? 'Probeer weer' : 'Try again'),
+                      )
+                    : const CircularProgressIndicator(),
+              ),
+      ),
+    ),
   );
 }
 
-class Shelf extends StatefulWidget {
-  const Shelf({super.key});
-  @override
-  State<Shelf> createState() => _ShelfState();
-}
+class Shelf extends StatelessWidget {
+  final Account model;
+  final bool af;
+  const Shelf(this.model, this.af, {super.key});
+  String t(String en, String alternate) => af ? alternate : en;
 
-class _ShelfState extends State<Shelf> {
-  int profile = 1;
-  Sample? opening;
-  String? error;
-  final reader = FlutterReadium();
-  final player = AudioPlayer();
-
-  @override
-  void dispose() {
-    player.dispose();
-    super.dispose();
-  }
-
-  Future<void> open(Sample sample) async {
-    if (opening != null) return;
-    setState(() {
-      opening = sample;
-      error = null;
-    });
-    final watch = Stopwatch()..start();
-    final audio = sample.format == 'MP3';
-    try {
-      final root = await getApplicationCacheDirectory();
-      final edition = await Edition.verify(root, profile, sample);
-      final positions = await Positions.open(root);
-      final saved = await positions.read(edition.key);
-      Future<void> save(String value) => positions.save(edition.key, value);
-      Widget page;
-      if (audio) {
-        final source = AudioSource.uri(
-          edition.file.uri,
-          tag: MediaItem(id: edition.key, title: sample.title),
-        );
-        await player.setAudioSource(
-          source,
-          initialPosition: Duration(
-            milliseconds: int.tryParse(saved ?? '') ?? 0,
-          ),
-        );
-        page = Listening(player, save, sample.title);
-      } else {
-        final publication = await reader.openPublication(
-          edition.file.uri.toString(),
-        );
-        final initial = saved == null
-            ? null
-            : Locator.fromJson(jsonDecode(saved));
-        page = Reading(publication, initial, save, watch);
-      }
-      if (!mounted) return;
-      debugPrint('LAB ${sample.file} prepared ${watch.elapsedMilliseconds} ms');
-      final route = MaterialPageRoute<void>(builder: (_) => page);
-      await Navigator.push(context, route);
-      // Let the platform view and position subscription detach before reuse.
-      await route.completed;
-      if (audio) await save(player.position.inMilliseconds.toString());
-    } on FileSystemException {
-      error = 'Die lêer ontbreek. Laai die toetsstel vir profiel $profile.';
-    } catch (_) {
-      error = 'Kan nie die lêer lees nie. Kontroleer die toetsstel en probeer weer.';
-    } finally {
-      try {
-        if (audio) {
-          await player.stop();
-          await player.clearAudioSources();
-        } else {
-          await reader.closePublication();
-        }
-      } finally {
-        if (mounted) setState(() => opening = null);
-      }
-    }
-  }
+  String get message => switch (model.status) {
+    Status.ready =>
+      model.phase == Phase.signingIn
+          ? t('Complete sign-in in your browser.', 'Meld in jou blaaier aan.')
+          : model.account == null
+          ? t('Sign in to see your books.', 'Meld aan om jou boeke te sien.')
+          : '',
+    Status.syncing => t('Updating library…', 'Biblioteek word bygewerk…'),
+    Status.current => t('Up to date', 'Op datum'),
+    Status.offline =>
+      model.authorized
+          ? t(
+              'Update failed. Showing saved books.',
+              'Kon nie bywerk nie. Hier is jou gestoorde boeke.',
+            )
+          : t(
+              'Could not update. Try again online.',
+              'Kon nie bywerk nie. Probeer weer aanlyn.',
+            ),
+    Status.expired =>
+      model.onlineSession
+          ? t(
+              'Refresh online to unlock your books.',
+              'Werk aanlyn by om jou boeke te ontsluit.',
+            )
+          : t(
+              'Sign in again to update your library.',
+              'Meld weer aan om jou biblioteek by te werk.',
+            ),
+    Status.denied => t(
+      'Access denied. Sign in again.',
+      'Toegang geweier. Meld weer aan.',
+    ),
+    Status.failed => t(
+      'Could not verify. Try again.',
+      'Kon nie bevestig nie. Probeer weer.',
+    ),
+    Status.clock => t(
+      'Check your device clock and refresh.',
+      'Gaan jou toestel se tyd na en werk weer by.',
+    ),
+    Status.clearing => t(
+      'Clearing local access…',
+      'Plaaslike toegang word verwyder…',
+    ),
+    Status.cleanupRequired => t(
+      'Sign-out incomplete. Check device storage and retry before closing the app.',
+      'Afmelding is onvolledig. Gaan jou toestel se berging na en probeer weer voor jy die toepassing sluit.',
+    ),
+    Status.storage => t(
+      'Check device storage and retry.',
+      'Gaan jou toestel se berging na en probeer weer.',
+    ),
+  };
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: ListView(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (context, _) {
+      final signingIn = model.phase == Phase.signingIn;
+      final books = model.books;
+      return ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          const SizedBox(height: 24),
-          const Text(
-            'KURA   /   LEESLAB',
-            style: TextStyle(
-              letterSpacing: 2,
-              fontWeight: FontWeight.bold,
-              color: Color(0xff15584e),
+          Semantics(
+            header: true,
+            child: Text(
+              t('My library', 'My biblioteek'),
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
           ),
-          const SizedBox(height: 22),
-          const Text(
-            'Op my toestel',
-            style: TextStyle(fontFamily: 'serif', fontSize: 38),
-          ),
+          const SizedBox(height: 16),
+          Semantics(liveRegion: true, child: Text(message)),
           const SizedBox(height: 20),
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 1, label: Text('Profiel 1')),
-              ButtonSegment(value: 2, label: Text('Profiel 2')),
-            ],
-            selected: {profile},
-            onSelectionChanged: opening == null
-                ? (v) => setState(() {
-                    profile = v.single;
-                    error = null;
-                  })
-                : null,
-          ),
-          const SizedBox(height: 32),
-          for (final sample in Sample.values) ...[
+          if (model.status == Status.cleanupRequired)
+            FilledButton(
+              onPressed: model.logout,
+              child: Text(t('Retry sign-out', 'Probeer weer afmeld')),
+            )
+          else if (model.status == Status.clearing)
+            const LinearProgressIndicator()
+          else if (signingIn)
+            OutlinedButton(
+              onPressed: model.cancel,
+              child: Text(t('Cancel', 'Kanselleer')),
+            )
+          else
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                if (!model.onlineSession)
+                  FilledButton(
+                    onPressed: () => model.start(
+                      (url) =>
+                          launchUrl(url, mode: LaunchMode.externalApplication),
+                    ),
+                    child: Text(t('Sign in', 'Meld aan')),
+                  )
+                else
+                  FilledButton(
+                    onPressed: model.status == Status.syncing
+                        ? null
+                        : model.refresh,
+                    child: Text(t('Refresh', 'Werk by')),
+                  ),
+                if (model.account != null)
+                  OutlinedButton(
+                    onPressed: model.logout,
+                    child: Text(t('Sign out', 'Meld af')),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 24),
+          if (model.authorized && books.isEmpty)
+            Text(t('Your library is empty.', 'Jou biblioteek is leeg.')),
+          for (final book in books) ...[
             const Divider(),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(switch (sample) {
-                Sample.book || Sample.bible => Icons.menu_book,
-                Sample.guide || Sample.album => Icons.picture_as_pdf_outlined,
-                Sample.short || Sample.sound => Icons.headphones,
-              }, size: 30),
-              title: Text(
-                sample.title,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                ),
+              title: Text(book['title']),
+              subtitle: Text(
+                (book['scopes'] as List)
+                    .map((s) {
+                      final format = s['format'].toString().toUpperCase();
+                      return s['file'] == null
+                          ? '$format ${t("(unavailable)", "(nie beskikbaar nie)")}'
+                          : format;
+                    })
+                    .join(', '),
               ),
-              subtitle: Text(sample.format),
-              trailing: opening == sample
-                  ? const CircularProgressIndicator()
-                  : const Icon(Icons.chevron_right),
-              onTap: opening == null ? () => open(sample) : null,
             ),
           ],
-          if (error != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
         ],
-      ),
-    ),
-  );
-}
-
-class Reading extends StatefulWidget {
-  const Reading(
-    this.publication,
-    this.initial,
-    this.save,
-    this.watch, {
-    super.key,
-  });
-  final Publication publication;
-  final Locator? initial;
-  final Future<void> Function(String) save;
-  final Stopwatch watch;
-  @override
-  State<Reading> createState() => _ReadingState();
-}
-
-class _ReadingState extends State<Reading> {
-  final reader = FlutterReadium();
-  late final StreamSubscription<Locator> subscription;
-  late final StreamSubscription<ReadiumReaderStatus> status;
-  bool failed = false;
-  bool dark = false;
-  double size = 1;
-
-  @override
-  void initState() {
-    super.initState();
-    status = reader.onReaderStatusChanged.listen((event) {
-      if (event == ReadiumReaderStatus.error && mounted) {
-        setState(() => failed = true);
-      }
-      if (event.isReady && widget.watch.isRunning) {
-        widget.watch.stop();
-        debugPrint('LAB reader ready ${widget.watch.elapsedMilliseconds} ms');
-      }
-    });
-    subscription = reader.onTextLocatorChanged.listen((locator) {
-      widget.save(jsonEncode(locator.toJson()));
-    });
-  }
-
-  @override
-  void dispose() {
-    subscription.cancel();
-    status.cancel();
-    super.dispose();
-  }
-
-  Future<void> contents() async {
-    final pub = widget.publication;
-    final links = pub.tableOfContents.isEmpty
-        ? pub.readingOrder
-        : pub.tableOfContents;
-    Widget entry(Link item) {
-      final title = Text(item.title ?? item.href);
-      if (item.children.isEmpty) {
-        return ListTile(
-          title: title,
-          onTap: () => Navigator.pop(context, item),
-        );
-      }
-      return ExpansionTile(
-        key: PageStorageKey(item.href),
-        title: title,
-        childrenPadding: const EdgeInsets.only(left: 16),
-        children: item.children.map(entry).toList(),
       );
-    }
-
-    final link = await showModalBottomSheet<Link>(
-      context: context,
-      builder: (_) => ListView.builder(
-        itemCount: links.length,
-        itemBuilder: (_, index) => entry(links[index]),
-      ),
-    );
-    if (link == null || !mounted) return;
-    final locator = pub.locatorFromLink(link);
-    if (locator != null) await reader.goToLocator(locator);
-  }
-
-  void preferences() {
-    reader.setEPUBPreferences(
-      EPUBPreferences(
-        fontSize: size,
-        backgroundColor: dark ? Colors.black : Colors.white,
-        textColor: dark ? Colors.white : Colors.black,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      actions: [
-        IconButton(
-          tooltip: 'Inhoud',
-          onPressed: contents,
-          icon: const Icon(Icons.toc),
-        ),
-        if (!widget.publication.conformsToReadiumPDF) ...[
-          IconButton(
-            tooltip: 'Lettergrootte',
-            onPressed: () {
-              size = size >= 1.6 ? 1 : size + .3;
-              preferences();
-            },
-            icon: const Icon(Icons.text_fields),
-          ),
-          IconButton(
-            tooltip: 'Nagmodus',
-            onPressed: () {
-              dark = !dark;
-              preferences();
-            },
-            icon: const Icon(Icons.contrast),
-          ),
-        ],
-      ],
-    ),
-    body: SafeArea(
-      child: failed
-          ? const Center(
-              child: Text(
-                'Kan nie die boek oopmaak nie. Gaan terug en probeer weer.',
-              ),
-            )
-          : ReadiumReaderWidget(
-              publication: widget.publication,
-              initialLocator: widget.initial,
-              allowScreenReaderNavigation: true,
-              goBackwardSemanticLabel: 'Vorige bladsy',
-              goForwardSemanticLabel: 'Volgende bladsy',
-              loadingWidget: const Center(child: CircularProgressIndicator()),
-            ),
-    ),
-    bottomNavigationBar: SafeArea(
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          IconButton(
-            tooltip: 'Vorige',
-            onPressed: reader.goBackward,
-            icon: const Icon(Icons.arrow_back),
-          ),
-          IconButton(
-            tooltip: 'Volgende',
-            onPressed: reader.goForward,
-            icon: const Icon(Icons.arrow_forward),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class Listening extends StatefulWidget {
-  const Listening(this.player, this.save, this.title, {super.key});
-  final String title;
-  final AudioPlayer player;
-  final Future<void> Function(String) save;
-  @override
-  State<Listening> createState() => _ListeningState();
-}
-
-class _ListeningState extends State<Listening> with WidgetsBindingObserver {
-  late final Timer timer;
-  late final StreamSubscription<PlayerEvent> playback;
-  AudioPlayer get player => widget.player;
-  void persist() => widget.save(player.position.inMilliseconds.toString());
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    timer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (player.playing) persist();
-    });
-    // A remote pause can update the play flag before the final position arrives.
-    playback = player.playerEventStream.listen((event) {
-      if (!event.playing) persist();
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => persist();
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    timer.cancel();
-    playback.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.title)),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          const SizedBox(height: 60),
-          const Icon(Icons.graphic_eq, size: 96),
-          const SizedBox(height: 48),
-          StreamBuilder<Duration>(
-            stream: player.positionStream,
-            builder: (_, snapshot) {
-              final position = snapshot.data ?? player.position;
-              final total = player.duration?.inMilliseconds ?? 1;
-              return Column(
-                children: [
-                  Text(
-                    '${position.toString().split('.').first} / ${player.duration.toString().split('.').first}',
-                  ),
-                  Slider(
-                    max: total.toDouble(),
-                    value: position.inMilliseconds.clamp(0, total).toDouble(),
-                    onChanged: (value) =>
-                        player.seek(Duration(milliseconds: value.round())),
-                    onChangeEnd: (value) =>
-                        widget.save(value.round().toString()),
-                  ),
-                ],
-              );
-            },
-          ),
-          Center(
-            child: StreamBuilder<bool>(
-              stream: player.playingStream,
-              builder: (_, snapshot) => IconButton.filled(
-                iconSize: 48,
-                tooltip: player.playing ? 'Pouse' : 'Speel',
-                onPressed: player.playing ? player.pause : player.play,
-                icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 10,
-            children: [
-              for (final speed in [1.0, 1.25, 1.5, 2.0])
-                ChoiceChip(
-                  label: Text('$speed×'),
-                  selected: player.speed == speed,
-                  onSelected: (_) async {
-                    await player.setSpeed(speed);
-                    if (mounted) setState(() {});
-                  },
-                ),
-            ],
-          ),
-        ],
-      ),
-    ),
+    },
   );
 }

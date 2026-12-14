@@ -49,7 +49,7 @@ defmodule Kura.Accounts.Wordpress do
          true <- (System.system_time(:microsecond) - started) in 0..600_000_000,
          true <- Plug.Crypto.secure_compare(challenge, encode(:crypto.hash(:sha256, verifier))),
          {:ok, id} <- redeem(config, state, verifier, code) do
-      Session.issue(
+      Session.exchange(
         %VerifiedEvent{source_site: site, wp_user_id: id, action: :register_verified},
         started
       )

@@ -383,7 +383,13 @@ defmodule Kura.LibraryTest do
     {:ok, _} = purchase(ctx.scope, a, 2)
     {:ok, _} = purchase(audio, a, 3)
     {:ok, _} = update(publication, :archive)
-    conn = get(reader(a), "/v1/library")
+
+    conn =
+      get(
+        put_req_header(reader(a), "x-kura-installation", String.duplicate("a", 43)),
+        "/v1/library"
+      )
+
     assert get_resp_header(conn, "cache-control") == ["private, no-store"]
 
     assert %{
@@ -391,6 +397,21 @@ defmodule Kura.LibraryTest do
              "publications" => [%{"status" => "archived", "scopes" => scopes}]
            } = json_response(conn, 200)
 
+    {proof, catalogue} = Map.pop!(json_response(conn, 200), "offline_authorization")
+    payload = Base.decode64!(proof["payload"])
+    seed = Application.fetch_env!(:kura, :offline_fixture_seed) |> Base.decode64!()
+    {public, _} = :crypto.generate_key(:eddsa, :ed25519, seed)
+
+    assert :crypto.verify(:eddsa, :none, payload, Base.decode64!(proof["signature"]), [
+             public,
+             :ed25519
+           ])
+
+    assert %{"catalogue" => ^catalogue, "sub" => account, "installation" => installation} =
+             Jason.decode!(payload)
+
+    assert account == a.id
+    assert installation == String.duplicate("a", 43)
     assert length(scopes) == 2
 
     assert Enum.any?(
@@ -639,6 +660,37 @@ defmodule Kura.LibraryTest do
                Ash.get!(PublicationFile, file.id, actor: actor(:read))
 
       assert {:error, _} = update(file, :release)
+    end
+  end
+
+  test "library requires a single installation and an available fixture key" do
+    a = user(1)
+
+    for headers <- [[], ["short"], ["one", "two"]] do
+      assert {:error, :invalid_installation} = Kura.Library.Offline.library(a, headers)
+    end
+
+    key = Application.fetch_env!(:kura, :offline_fixture_seed)
+    on_exit(fn -> Application.put_env(:kura, :offline_fixture_seed, key) end)
+    Application.delete_env(:kura, :offline_fixture_seed)
+    assert {:error, :unavailable} = Kura.Library.Offline.library(a, [String.duplicate("a", 43)])
+  end
+
+  test "Flutter public vectors verify against the exact OTP payload" do
+    vectors = File.read!(Path.expand("../../app/test/offline.json", __DIR__)) |> Jason.decode!()
+    public = Base.decode64!(vectors["public"])
+
+    for response <- vectors["responses"] do
+      {proof, catalogue} = Map.pop!(response, "offline_authorization")
+      bytes = Base.decode64!(proof["payload"])
+
+      assert :crypto.verify(:eddsa, :none, bytes, Base.decode64!(proof["signature"]), [
+               public,
+               :ed25519
+             ])
+
+      assert %{"catalogue" => ^catalogue, "iat" => issued, "exp" => expiry} = Jason.decode!(bytes)
+      assert expiry == issued + 30 * 86400
     end
   end
 

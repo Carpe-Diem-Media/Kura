@@ -261,26 +261,12 @@ The following routes are proposed names for KURA-02/03, not a requirement for an
 
 Add only the minimal admin endpoints required by the WordPress admin UI (publication/file/mapping/grant commands, event diagnostics, replay). WordPress exposes a signed internal order snapshot endpoint and identity handoff routes; exact names and payloads are finalized in KURA-03. Avoid a generic arbitrary remote query endpoint.
 
-Example library payload (illustrative IDs, not a live API response):
+KURA-04A fixture contract
 
-```json
-{
-  "revision": "opaque-snapshot-id",
-  "generated_at": "2026-12-13T08:00:00Z",
-  "publications": [
-    {
-      "id": "publication-uuid",
-      "title": "Example publication",
-      "author": "Example author",
-      "cover_url": "https://example.invalid/cover.jpg",
-      "files": [
-        {"id": "file-uuid", "scope": "epub-edition-1", "format": "epub", "version": 1, "bytes": 2400000}
-      ]
-    }
-  ],
-  "offline_authorization": "signed-opaque-token"
-}
-```
+- The exchange response includes `account_id` from the verified Kura user, `access_token`, `token_type` (Bearer) and `expires_at` from the existing 14-day JWT. Times are Unix seconds. The app keeps the verifier and state in memory until cancellation, exchange or the ten-minute deadline. Restarting ends the transaction.
+- Send one `X-Kura-Installation` header containing the 43-character unpadded base64url installation identifier. A missing or malformed header returns 400. Phoenix derives the actor from the bearer. The server signs the result of one consistent library read. Missing fixture signing material returns 503.
+- The JSON response contains `complete: true`, `publications` and `offline_authorization`. The latter holds standard base64 `payload` and `signature`. Verify Ed25519 against the exact decoded payload bytes with the build's pinned public key, then parse the UTF-8 JSON. It contains `sub` (account ID), `installation`, `iat`, `exp` (iat + 2,592,000) and `catalogue`. The catalogue must equal the complete response after removing the proof. Each scope carries its stable ID, key, format, availability and either a null file or the file ID, version, SHA-256, MIME type and byte length. See [public test vectors](../app/test/offline.json).
+- SQLite keys the verified response and last observed time by account and a random local enrollment ID held with the secure session. Reauthentication within an uninterrupted enrollment preserves this ID. A new enrollment cannot reuse an earlier signed cache. Reverify before displaying cached titles. Lock on rollback or expiry. A verified replacement can renew access. A locally expired bearer requires browser sign-in for sync and leaves valid offline rights intact. An explicit API denial during a valid session clears local access. Logout locks access immediately and attempts remote revocation once. Logout and confirmed denial record pending cleanup in SQLite before deleting the secure session and catalogue. Clear the marker only after both operations succeed. Retry incomplete cleanup before restoring access. If SQLite cannot record the marker, still remove the secure session. If neither store can persist changes, report incomplete sign-out and require retry before closing. Offline logout leaves the server token subject to its original expiry.
 
 For initial catalogue sizes prefer a single complete library snapshot. A successful empty complete snapshot is authoritative; an incomplete response, timeout, malformed signature or failed page is not. If measured size later requires pagination, implement a consistent snapshot token and apply only when the full result is received. Do not build delta synchronization prematurely.
 
