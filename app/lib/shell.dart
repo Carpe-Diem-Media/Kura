@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
 import 'branding.dart';
@@ -527,7 +526,7 @@ class AccountControls extends StatelessWidget {
   String get message => switch (model.status) {
     Status.ready =>
       model.phase == Phase.signingIn
-          ? t('Complete sign-in in your browser.', 'Meld in jou blaaier aan.')
+          ? t('Enter your email code.', 'Voer jou e-poskode in.')
           : model.account == null
           ? t('Sign in to see your books.', 'Meld aan om jou boeke te sien.')
           : '',
@@ -608,9 +607,10 @@ class AccountControls extends StatelessWidget {
               children: [
                 if (!model.onlineSession)
                   FilledButton(
-                    onPressed: () => model.start(
-                      (url) =>
-                          launchUrl(url, mode: LaunchMode.externalApplication),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => OtpPage(model, af),
+                      ),
                     ),
                     child: Text(t('Sign in', 'Meld aan')),
                   )
@@ -621,6 +621,15 @@ class AccountControls extends StatelessWidget {
                         : model.refresh,
                     child: Text(t('Refresh', 'Werk by')),
                   ),
+                if (model.onlineSession)
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => OtpPage(model, af, change: true),
+                      ),
+                    ),
+                    child: Text(t('Change email', 'Verander e-pos')),
+                  ),
                 if (model.account != null)
                   OutlinedButton(
                     onPressed: model.logout,
@@ -629,6 +638,208 @@ class AccountControls extends StatelessWidget {
               ],
             ),
         ],
+      );
+    },
+  );
+}
+
+class OtpPage extends StatefulWidget {
+  const OtpPage(this.model, this.af, {super.key, this.change = false});
+  final Account model;
+  final bool af;
+  final bool change;
+  @override
+  State<OtpPage> createState() => _OtpPageState();
+}
+
+class _OtpPageState extends State<OtpPage> {
+  final email = TextEditingController();
+  final otp = TextEditingController();
+  final oldOtp = TextEditingController();
+  final claim = TextEditingController();
+  bool recover = false;
+  String t(String en, String af) => widget.af ? af : en;
+  @override
+  void dispose() {
+    if (widget.model.phase == Phase.signingIn) widget.model.cancel();
+    email.dispose();
+    otp.dispose();
+    oldOtp.dispose();
+    claim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.model,
+    builder: (context, _) {
+      final model = widget.model;
+      final sent = model.codeSent;
+      final validEmail = email.text.trim().contains('@');
+      final validCode = RegExp(r'^\d{6}$').hasMatch(otp.text);
+      final validOld = RegExp(r'^\d{6}$').hasMatch(oldOtp.text);
+      final validClaim =
+          claim.text.isEmpty ||
+          RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(claim.text);
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.change
+                ? t('Change email', 'Verander e-pos')
+                : t('Sign in', 'Meld aan'),
+          ),
+        ),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              Text(
+                widget.change
+                    ? t(
+                        'We will send a code to your current and new email addresses.',
+                        'Ons stuur ’n kode na jou huidige en nuwe e-posadresse.',
+                      )
+                    : t(
+                        'We will email you a six-digit code. It expires after five minutes.',
+                        'Ons e-pos vir jou ’n sessyferkode. Dit verval ná vyf minute.',
+                      ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: email,
+                enabled: !sent && !model.authBusy,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+                decoration: InputDecoration(
+                  labelText: widget.change
+                      ? t('New email address', 'Nuwe e-posadres')
+                      : t('Email address', 'E-posadres'),
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              if (!widget.change) ...[
+                const SizedBox(height: 16),
+                Text(
+                  t(
+                    'Already bought books? Get a one-time code from your store account for this email. Paste it here within 90 seconds.',
+                    'Het jy reeds boeke gekoop? Kry ’n eenmalige kode vir dié e-posadres in jou winkelrekening. Plak dit binne 90 sekondes hier.',
+                  ),
+                ),
+                TextField(
+                  controller: claim,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enabled: !model.authBusy,
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Store claim (optional)',
+                      'Winkelkode (opsioneel)',
+                    ),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                CheckboxListTile(
+                  value: recover,
+                  onChanged: model.authBusy
+                      ? null
+                      : (v) => setState(() => recover = v ?? false),
+                  title: Text(
+                    t('Sign out other sessions', 'Meld ander sessies af'),
+                  ),
+                ),
+              ],
+              if (sent) ...[
+                const SizedBox(height: 16),
+                if (widget.change)
+                  TextField(
+                    controller: oldOtp,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Code sent to current email',
+                        'Kode na huidige e-pos gestuur',
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                TextField(
+                  controller: otp,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  decoration: InputDecoration(
+                    labelText: widget.change
+                        ? t(
+                            'Code sent to new email',
+                            'Kode na nuwe e-pos gestuur',
+                          )
+                        : t('Six-digit code', 'Sessyferkode'),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
+              if (model.authBusy)
+                Center(child: KuraLoading(af: widget.af, size: 48)),
+              if (model.status == Status.failed)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    t(
+                      'Check your connection and use the latest code. After three sends, wait 15 minutes. Contact support if accounts conflict.',
+                      'Kontroleer jou verbinding en gebruik die nuutste kode. Wag 15 minute ná drie versoeke. Kontak ondersteuning as rekeninge bots.',
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed:
+                    model.authBusy ||
+                        !validEmail ||
+                        !validClaim ||
+                        (sent && (!validCode || (widget.change && !validOld)))
+                    ? null
+                    : () async {
+                        if (!sent) {
+                          await model.requestCode(
+                            email.text,
+                            change: widget.change,
+                          );
+                        } else {
+                          await model.verifyCode(
+                            email.text,
+                            otp.text,
+                            oldOtp: oldOtp.text,
+                            storeClaim: claim.text,
+                            recover: recover,
+                          );
+                        }
+                        if (context.mounted &&
+                            sent &&
+                            model.phase != Phase.signingIn) {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                child: Text(
+                  sent
+                      ? t('Verify code', 'Bevestig kode')
+                      : t('Send code', 'Stuur kode'),
+                ),
+              ),
+              if (sent)
+                TextButton(
+                  onPressed: model.authBusy
+                      ? null
+                      : () => model.requestCode(
+                          email.text,
+                          change: widget.change,
+                        ),
+                  child: Text(t('Send another code', 'Stuur nog ’n kode')),
+                ),
+            ],
+          ),
+        ),
       );
     },
   );

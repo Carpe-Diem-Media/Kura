@@ -17,9 +17,8 @@ define('KURA_TEST_FIXTURE', true);
 define('KURA_SITE', 'fixture');
 define('KURA_04D', $case !== 'disabled');
 define('KURA_API_ORIGIN', 'https://kura-04d-api.voelgoed.co.za');
-define('KURA_WP_ORIGIN', 'https://kura-04d-wp.voelgoed.co.za');
-define('KURA_CALLBACK', 'https://kura-04d-link.voelgoed.co.za/login' . ($case === 'invalid' ? '/' : ''));
-define('WP_HOME', KURA_WP_ORIGIN);
+define('KURA_WP_ORIGIN', 'https://kura-04d-wp.voelgoed.co.za' . ($case === 'invalid' ? '/' : ''));
+define('WP_HOME', 'https://kura-04d-wp.voelgoed.co.za');
 define('WP_SITEURL', WP_HOME);
 foreach (['EVENT', 'SNAPSHOT', 'MAPPING', 'IDENTITY'] as $purpose) {
     define("KURA_{$purpose}_KEY", bin2hex(random_bytes(32)));

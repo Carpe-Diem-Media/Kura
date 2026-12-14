@@ -6,6 +6,20 @@ defmodule Kura.Accounts.Token do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication.TokenResource]
 
+  def revoke_all(record) do
+    case Ash.bulk_update(
+           __MODULE__,
+           :revoke_all_stored_for_subject,
+           %{subject: AshAuthentication.user_to_subject(record)},
+           strategy: [:atomic],
+           context: %{private: %{ash_authentication?: true}},
+           return_errors?: true
+         ) do
+      %{status: :success} -> :ok
+      %{errors: errors} -> {:error, errors}
+    end
+  end
+
   postgres do
     table "tokens"
     repo Kura.Repo

@@ -36,8 +36,8 @@ void main() {
       downloads = Downloads(account, root);
       await downloads.init();
       await account.restore();
-      await account.start((_) async => true);
-      await account.callback(fixture.link);
+      await account.requestCode('reader@example.com');
+      await account.verifyCode('reader@example.com', '123456');
     });
     final session = ReaderSession(downloads);
     final file = downloads.files.first;

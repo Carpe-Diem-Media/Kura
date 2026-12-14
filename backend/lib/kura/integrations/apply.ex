@@ -152,7 +152,7 @@ defmodule Kura.Integrations.Apply do
 
   # Both callers hold the registration lock. An earlier account notification
   # may already be terminal, so use it to read current state without replaying it.
-  def register(%VerifiedEvent{action: :register_verified} = actor, purchase \\ nil) do
+  def register(%VerifiedEvent{action: :register_verified} = actor, purchase \\ nil, native \\ nil) do
     prior =
       IntegrationEvent
       |> Ash.Query.filter(source_site == ^actor.source_site and wp_user_id == ^actor.wp_user_id)
@@ -161,7 +161,11 @@ defmodule Kura.Integrations.Apply do
 
     with {:ok, current} <- enrollment_account(prior, purchase),
          {:ok, attrs} <- enrollment_attributes(current) do
-      Ash.create(User, attrs, action: :register_verified, actor: actor)
+      if native do
+        Ash.update(native, attrs, action: :claim_store, actor: %{actor | action: :claim_store})
+      else
+        Ash.create(User, attrs, action: :register_verified, actor: actor)
+      end
     end
   end
 
@@ -193,11 +197,9 @@ defmodule Kura.Integrations.Apply do
     previous = user.last_security_revision
 
     disabled = account["access"] == "disabled"
-    was_disabled = user.status == :disabled
+    was_disabled = user.store_disabled
 
-    actor = fn action ->
-      %VerifiedEvent{source_site: site, wp_user_id: user.wp_user_id, action: action}
-    end
+    actor = %VerifiedEvent{source_site: site, wp_user_id: user.wp_user_id, action: :sync_profile}
 
     cond do
       revision < previous ->
@@ -206,25 +208,13 @@ defmodule Kura.Integrations.Apply do
       revision == previous and was_disabled != disabled ->
         {:error, :inconsistent_account}
 
-      user.status == :disabled and not disabled and
+      was_disabled and not disabled and
           (not account_event? or account["reactivated_at_revision"] <= previous) ->
         {:error, :reactivation_not_verified}
 
       true ->
-        # Disable already revokes tokens. A revision gap can hide an entire
-        # disable/reactivate cycle even when the current state is still active.
-        action =
-          cond do
-            user.status == :active and disabled -> :disable
-            user.status == :disabled and not disabled -> :reactivate
-            revision > previous -> :credential_reset
-            true -> nil
-          end
-
-        user =
-          if action, do: Ash.update!(user, %{}, action: action, actor: actor.(action)), else: user
-
-        attrs = %{last_security_revision: revision}
+        # Store restrictions govern future grants and claims, never Kura authentication.
+        attrs = %{last_security_revision: revision, store_disabled: disabled}
 
         attrs =
           if account_event?,
@@ -232,7 +222,7 @@ defmodule Kura.Integrations.Apply do
               Map.merge(attrs, %{email: account["email"], display_name: account["display_name"]}),
             else: attrs
 
-        {:ok, Ash.update!(user, attrs, action: :sync_profile, actor: actor.(:sync_profile))}
+        {:ok, Ash.update!(user, attrs, action: :sync_profile, actor: actor)}
     end
   end
 

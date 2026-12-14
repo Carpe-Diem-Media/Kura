@@ -42,12 +42,14 @@ defmodule KuraWeb.Router do
 
   scope "/v1/auth", KuraWeb do
     pipe_through [:private, :api]
-    post "/start", AuthController, :start
-    post "/exchange", AuthController, :exchange
+    post "/otp/request", AuthController, :request_otp
+    post "/otp/verify", AuthController, :verify_otp
   end
 
   scope "/v1", KuraWeb do
     pipe_through [:private, :api, :reader]
+    post "/auth/email/request", AuthController, :request_email
+    post "/auth/email/verify", AuthController, :verify_email
     post "/auth/logout", AuthController, :logout
     get "/library", ReaderController, :library
     post "/files/:id/download", ReaderController, :download

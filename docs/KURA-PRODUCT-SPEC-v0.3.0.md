@@ -13,7 +13,7 @@
 
 ## 1. Product purpose
 
-Kura is a lightweight Android and iOS application for reading and listening to digital publications acquired through Voelgoed's existing WordPress/WooCommerce store. It replaces the BookKart consumption experience without replacing the commerce platform. **Kura** is the approved product and project name; Voelgoed remains the existing commerce and identity integration, not the application name. This naming decision does not expand the product into a multi-tenant platform.
+Kura is a lightweight Android and iOS application for reading and listening to digital publications acquired through Voelgoed's existing WordPress/WooCommerce store. It replaces the BookKart consumption experience without replacing the commerce platform. **Kura** is the approved product and project name; Voelgoed remains the commerce integration, not the application name. This naming decision does not expand the product into a multi-tenant platform.
 
 The product promise is straightforward: **customers can find the publications they own, open them quickly, and read or listen even without an internet connection.**
 
@@ -51,7 +51,7 @@ These are verified source-level findings, not a diagnosis of the reported produc
 
 ### 2.2 Version 1 — in scope
 
-- Existing WordPress account sign-in, persistent secure session, sign-out and account recovery via the existing account process.
+- Native email one-time-code sign-in, a secure revocable session, sign-out and account recovery through Kura.
 - Purchased library, explicitly assigned free content and legitimate migrated grants; search and simple filters.
 - Publication cover, title, author, available owned formats, download state and last reading/listening position.
 - EPUB reader with table of contents, text sizing, light/dark reading preferences and resume position; PDF viewer with zoom, page navigation and resume; MP3 player with seek, play/pause, speed, background audio and lock-screen controls.
@@ -89,7 +89,7 @@ No browser return URL, customer-provided order number or order confirmation page
 
 ### 3.2 Existing customers and guest orders
 
-Existing purchasers sign in with the same account identity. No new independent password or purchase is required. Guest orders must be attached through the store's approved verified ownership process or an audited support procedure. A matching email address alone does not establish purchase ownership. Never silently bulk-link historical orders by email.
+Existing purchasers activate a native Kura login and explicitly confirm their signed-in store account to claim eligible historical purchases. No new password or purchase is required. Guest orders must be attached through the store's approved verified ownership process or an audited support procedure. A matching email address alone does not establish purchase ownership. Never silently bulk-link historical orders by email.
 
 ### 3.3 Failure and recovery
 
@@ -99,7 +99,8 @@ Existing purchasers sign in with the same account identity. No new independent p
 | No connection with a cached library | Existing titles remain visible; downloaded and authorized titles open. |
 | First sign-in offline | Explain that internet is required to sign in and retrieve the library. |
 | Refresh fails | Preserve previous library and show a discreet status/retry control. |
-| Session expires | Renew through the existing WordPress browser sign-in when needed; silent token refresh only if the KURA-03 authentication gate approves it. Do not erase valid downloads on a transient failure. |
+| Recovery | Verify the login mailbox and sign out other sessions. Changing the login address requires both mailboxes. Refer loss of mailbox access to support. |
+| Session expires | Sign in again with a Kura email one-time code when needed. Do not erase valid downloads on a transient failure. |
 | Download interrupted | Resume where supported, otherwise restart with clear progress; never label partial content ready. |
 | Not enough device storage | Explain the shortage and offer removal of existing downloads. |
 | Refund or access revoked | After confirmed synchronization, explain access is no longer available; stop playback and prevent opening the affected file. |
@@ -112,7 +113,7 @@ Use simple, accessible, branded interfaces. The main shell has Home, Library, Do
 
 | Screen | Minimum experience |
 |---|---|
-| Sign-in | Existing account, clear errors, recovery guidance. No stored WordPress password. |
+| Sign-in | Native email one-time code, clear errors and recovery guidance. No WordPress password or session synchronization. |
 | Home | Continue last publication; recent items; offline status where relevant. |
 | Library | Search by title/author; all, e-books, audiobooks and downloaded filters; simple cover grid or accessible list. |
 | Publication detail | Owned formats only, Read/Listen or Download, progress and remove-download action. No checkout or redundant storefront request. |
@@ -136,7 +137,7 @@ A confirmed full refund revokes that purchase's grant. Other independent valid g
 
 The approved MVP baseline is a private bucket, authorized download URLs valid for 15 minutes, OS-protected app-private files, secure credentials, account-isolated caches, no export, and integrity checking. Additional file-level encryption or certified DRM is required only where publishing rights demand it; confirm those rights and validate actual device protection before release. Do not implement custom cryptography or silently downgrade licensing requirements.
 
-Offline authorization is valid for 30 days and renewable online after successful authorization. Permanent purchases remain owned unless legitimately revoked; expiry locks local access until successful renewal and does not revoke ownership. Preserve a still-valid authorization on transient network failures. Confirmed loss of effective access overrides cached authorization; another active grant can preserve access. A disconnected device cannot receive immediate revocations. Do not promise perfect copy prevention or remote deletion while offline. Online session lifetime remains a separate KURA-03 decision; clock anomaly UX and physical-device protection evidence remain acceptance requirements.
+Offline authorization is valid for 30 days and renewable online after successful authorization. Permanent purchases remain owned unless legitimately revoked; expiry locks local access until successful renewal and does not revoke ownership. Preserve a still-valid authorization on transient network failures. Confirmed loss of effective access overrides cached authorization; another active grant can preserve access. A disconnected device cannot receive immediate revocations. Do not promise perfect copy prevention or remote deletion while offline. The online bearer lasts 14 days and is revocable;  clock anomaly UX and physical-device protection evidence remain acceptance requirements.
 
 ### 5.2 Privacy and account handling
 
@@ -171,10 +172,16 @@ These are proposed measurable goals, not proven benchmarks. KURA-01 establishes 
 | KURA-02 | Minimal backend and R2 (A: scaffold; B: core resources; C: library/download proof) | Library/ownership/download authorization tested with fixtures; agreed offline and format policies implemented. |
 | KURA-03 | WordPress integration | Paid, unpaid, duplicate, refund, guest and retry scenarios tested on staging; staff can diagnose failures. |
 | KURA-04 | Integrated production app | End-to-end reader and library UX, translations, local cache, protected downloads and performance gates pass on real devices. |
-| KURA-05 | Migration | Dry-run inventory and reconciliation; no unexplained eligible-purchase loss; reviewed exceptions and rollback plan. |
+| KURA-05 | Migration and activation | Idempotent dry-run inventory and reconciliation, verified one-time store claims, no unexplained eligible-purchase loss, reviewed exceptions and rollback plan. |
 | KURA-06 | Release | Security, privacy, store compliance, support readiness and controlled rollout/rollback verified. |
 
 Do not build future phases while the current vertical slice has a release-blocking failure. Record unrelated findings separately and return to them at the appropriate gate. Do not merge unverified code: review exact candidate changes, required CI and applicable acceptance evidence independently.
+
+### KURA-05 activation and migration
+
+Kura owns reader authentication. WordPress and WooCommerce retain commerce authority. A verified one-time store claim links a signed-in store account to a verified native login; matching an imported contact email alone never signs in or links an account. An unclaimed imported reader UUID can be activated by a fresh login, or an unlinked native UUID can claim an unused store identity. Distinct existing UUIDs are an exception for review, never silently merged.
+
+Dry runs must be repeatable and reconcile eligible purchases, source identity, refunds and independent grants against source evidence. Record unresolved guests, missing mappings, identity conflicts and uncertain refunds as explicit exceptions. Preserve original purchase identities and other valid grants. Review exceptions and rollback before any production activation or migration. This specification does not authorize execution.
 
 ## 8. Open decisions and limitations
 
@@ -184,7 +191,7 @@ Do not build future phases while the current vertical slice has a release-blocki
 | Existing Bible navigation, bookmarks, notes and reading-progress continuity requirements | KURA-01 inventory; KURA-05 migration |
 | Catalogue size/format limits and any additional protection required by publishing rights; clock anomaly UX and device protection evidence (30-day offline policy and baseline protection approved) | KURA-02/04; licensing compliance before release |
 | Paid format/bundle mappings, free title rules and partial refund handling | KURA-02/03 |
-| Current WordPress identity authority, guest claims, recovery flow, and acceptable fixed bearer expiry versus short-lived access with silent rotating refresh | KURA-03 |
+| Guest purchase ownership evidence and support procedure | KURA-03/05 |
 | Actual production catalogue size, reference devices, performance fixtures and network profile | KURA-01/04 |
 | Existing app signing keys, package/bundle ID and store listing continuity | KURA-05/06 |
 | Existing BookKart credential/password/encryption remediation | Separate urgent security workstream; not deferred until replacement |
@@ -192,6 +199,8 @@ Do not build future phases while the current vertical slice has a release-blocki
 The existing Kura GitHub repository was located; its metadata reports public visibility and size 0. These revised specifications have not been committed, and no infrastructure has been provisioned. Decisions beyond the accepted direction are proposed implementation defaults or gates, not evidence of a working system.
 
 ## 9. Revision and repository handling
+
+- KURA-03A-R owner decision: native Kura email OTP replaces WordPress browser authentication; KURA-05 defines verified store claims and migration reconciliation.
 
 - Owner policy amendment, 2026-12-13 (v0.3.0 baseline): approved renewable 30-day offline authorization, permanent purchase ownership unless legitimately revoked, baseline OS-protected storage/account isolation/integrity subject to publishing rights, and 15-minute signed download URLs. No other policy or release approval implied.
 - v0.3.0: backend implementation companion added; explicit durable receipt versus applied ownership; native Ash extensions and authentication decision gate clarified. No new v1 customer features or altered latency targets.

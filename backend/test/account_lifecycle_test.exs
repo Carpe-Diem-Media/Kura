@@ -4,6 +4,7 @@ defmodule Kura.AccountLifecycleTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Kura.Accounts.{Session, User, VerifiedEvent}
   alias Kura.Repo
+  alias Kura.TestClaim
 
   # The two writers must see the same committed account. Limit teardown to
   # this test's newly generated UUIDs and their framework token subjects.
@@ -22,17 +23,18 @@ defmodule Kura.AccountLifecycleTest do
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn ->
         Repo.query!("DELETE FROM tokens WHERE subject = $1", [subject])
+
+        Repo.query!("UPDATE logins SET user_id = NULL WHERE user_id = $1", [
+          Ecto.UUID.dump!(user.id)
+        ])
+
         Repo.query!("DELETE FROM users WHERE id = $1", [Ecto.UUID.dump!(user.id)])
       end)
     end)
   end
 
   defp transition(user, action) do
-    actor = %VerifiedEvent{
-      source_site: user.source_site,
-      wp_user_id: user.wp_user_id,
-      action: action
-    }
+    actor = %Kura.Accounts.SecurityAction{user_id: user.id, action: action}
 
     Ash.update(user, %{}, action: action, actor: actor)
   end
@@ -146,29 +148,59 @@ defmodule Kura.AccountLifecycleTest do
     task
   end
 
-  defp issue(id, started) do
-    Session.issue(
-      %VerifiedEvent{action: :register_verified, source_site: "fixture", wp_user_id: id},
-      started
-    )
+  defp challenge do
+    email = Ecto.UUID.generate() <> "@example.invalid"
+    params = TestClaim.challenge(email)
+    login = Ash.get!(Kura.Accounts.Login, [email: email], authorize?: false)
+    subject = AshAuthentication.user_to_subject(login)
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(Repo, fn ->
+        Repo.query!("DELETE FROM tokens WHERE subject = $1", [subject])
+        Repo.query!("DELETE FROM logins WHERE id = $1", [Ecto.UUID.dump!(login.id)])
+      end)
+    end)
+
+    params
   end
 
-  test "two first sign-ins converge on one committed identity" do
+  test "competing claims for one store identity bind exactly one verified mailbox" do
     Sandbox.unboxed_run(Repo, fn ->
       id = :rand.uniform(9_223_372_036_854_775_807)
-      started = System.system_time(:microsecond)
+      first = challenge()
+      second = challenge()
 
-      {:ok, {first, task}} =
+      {:ok, {user, task}} =
         Repo.transaction(fn ->
-          {:ok, token} = issue(id, started)
-          {:ok, user} = Session.authenticate(token)
+          {:ok, session} = TestClaim.claim(id, first)
+          {:ok, user} = Session.authenticate(session.access_token)
           cleanup(user)
-          {user, blocked_writer(fn -> issue(id, started) end, ~r/pg_advisory_xact_lock/)}
+          {user, blocked_writer(fn -> TestClaim.claim(id, second) end, ~r/pg_advisory_xact_lock/)}
         end)
 
-      assert {:ok, token} = Task.await(task)
-      assert {:ok, second} = Session.authenticate(token)
-      assert first.id == second.id
+      assert :error = Task.await(task)
+
+      assert Ash.get!(Kura.Accounts.Login, [email: first["email"]], authorize?: false).user_id ==
+               user.id
+
+      assert Ash.get!(Kura.Accounts.Login, [email: second["email"]], authorize?: false).user_id ==
+               nil
+    end)
+  end
+
+  test "two concurrent verifications of one OTP issue just one session" do
+    Sandbox.unboxed_run(Repo, fn ->
+      params = challenge()
+
+      {:ok, task} =
+        Repo.transaction(fn ->
+          {:ok, session} = Kura.Accounts.Native.verify(params)
+          {:ok, user} = Session.authenticate(session.access_token)
+          cleanup(user)
+          blocked_writer(fn -> Kura.Accounts.Native.verify(params) end, ~r/FOR UPDATE/i)
+        end)
+
+      assert :error = Task.await(task)
     end)
   end
 
@@ -176,15 +208,15 @@ defmodule Kura.AccountLifecycleTest do
     test "#{action} wins before issuance and rejects the stale transaction" do
       Sandbox.unboxed_run(Repo, fn ->
         user = account()
-        started = System.system_time(:microsecond)
+        params = challenge()
 
         {:ok, task} =
           Repo.transaction(fn ->
             {:ok, _} = transition(user, unquote(action))
-            blocked_writer(fn -> issue(user.wp_user_id, started) end, ~r/FOR UPDATE/i)
+            blocked_writer(fn -> TestClaim.claim(user.wp_user_id, params) end, ~r/FOR UPDATE/i)
           end)
 
-        assert {:error, :denied} = Task.await(task)
+        assert :error = Task.await(task)
         assert [[_, _, "revocation"]] = persisted(user)
       end)
     end
@@ -193,9 +225,11 @@ defmodule Kura.AccountLifecycleTest do
       Sandbox.unboxed_run(Repo, fn ->
         user = account()
 
+        params = challenge()
+
         {:ok, {token, task}} =
           Repo.transaction(fn ->
-            {:ok, token} = issue(user.wp_user_id, System.system_time(:microsecond))
+            {:ok, %{access_token: token}} = TestClaim.claim(user.wp_user_id, params)
 
             {token,
              blocked_writer(fn -> transition(user, unquote(action)) end, ~r/UPDATE .*"users"/is)}

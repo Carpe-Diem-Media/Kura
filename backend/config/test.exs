@@ -14,3 +14,5 @@ config :kura, :r2,
 config :kura, :r2_http, plug: {Req.Test, Kura.Storage.R2}
 
 config :kura, :snapshot_http, plug: {Req.Test, Kura.Integrations.Snapshot}
+
+config :kura, :otp_delivery, :test

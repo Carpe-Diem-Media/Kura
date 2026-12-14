@@ -13,17 +13,17 @@
 
 ## 1. Architecture and constraints
 
-Build a small modular monolith. WordPress/WooCommerce owns commercial facts and customer identity; the reader service owns the projection of effective digital access; R2 stores private immutable files; Flutter maintains the local library and reads downloaded content. No service calls WordPress to render an already synchronized library or open an authorized local file.
+Build a small modular monolith. WordPress/WooCommerce owns commercial facts; Kura owns reader authentication and the projection of effective digital access; R2 stores private immutable files; Flutter maintains the local library and reads downloaded content. No service calls WordPress to render an already synchronized library or open an authorized local file.
 
 ```mermaid
 flowchart LR
-    WP[WordPress + WooCommerce\nIdentity, orders, administration]
+    WP[WordPress + WooCommerce\nCommerce, orders, administration]
     API[Phoenix + Ash\nReader API]
     DB[(PostgreSQL)]
     R2[(Private Cloudflare R2)]
     APP[Flutter Android / iOS]
     LOCAL[(SQLite + protected local files)]
-    WP <-->|Signed integration + identity| API
+    WP <-->|Signed commerce integration| API
     API --- DB
     API -->|Scoped S3 operations| R2
     APP <-->|Authenticated REST| API
@@ -53,13 +53,14 @@ Pin exact tested dependencies in lockfiles. Do not blindly install a package mer
 
 Use UUIDv7 for new internal entity primary keys (native PostgreSQL `uuid`), UTC microsecond timestamps, foreign keys, transactional writes and ordinary typed fields. Use explicit PostgreSQL bigint storage for WordPress identifiers, file sizes and order revisions; verify generated SQL column types and positive/nonnegative bounds as applicable. Restrict destructive foreign-key cascades on ownership and integration history. Keep WordPress IDs namespaced by an immutable source-site identifier. No need for public order references, a tenancy framework or a custom identifier protocol. A source-site namespace prevents collisions even if the current deployment uses only one store.
 
-### 2.1 Implementation baseline: three domains, eleven resources
+### 2.1 Implementation baseline: three domains, original resources and Login
 
 The detailed field inventory, identities, checks, lifecycle/action catalogue and scaffold commands are in [KURA-BOOT-001 v0.3.0](KURA-BACKEND-BOOTSTRAP-v0.3.0.md). This replaces the previous eight-resource candidate. No additional scopes or tables without a demonstrated need.
 
 | Domain | Resource / table | Responsibility |
 |---|---|---|
-| `Kura.Accounts` | `User` / `users` | Verified source-site + WordPress user identity, active/disabled status. |
+| `Kura.Accounts` | `User` / `users` | Existing reader UUID, active/disabled status, optional unique source-site and WordPress ID pair, separate imported contact. |
+| `Kura.Accounts` | `Login` | Unique email, nullable unique user_id until OTP verification links the login. |
 | `Kura.Accounts` | `Token` / `tokens` | AshAuthentication-managed token metadata/revocation; no duplicate Session for the fixed-expiry candidate. |
 | `Kura.Library` | `Publication` / `publications` | Editorial metadata, draft/published/archived. |
 | `Kura.Library` | `PublicationScope` / `publication_scopes` | Stable immutable rights key and format, unique publication + key. |
@@ -71,7 +72,7 @@ The detailed field inventory, identities, checks, lifecycle/action catalogue and
 | `Kura.Integrations` | `OrderSync` / `order_syncs` | Unique source order, serialized canonical read and last applied snapshot. |
 | `Kura.Integrations` | `IntegrationEvent` / `integration_events` | Durable receipt, hash, status, retries, replay reference. |
 
-Oban owns its generated job tables; AshAuthentication owns Token's generated metadata/identifiers. Custom resources use UUIDv7. `PublicationScope` makes stable rights a real foreign-key target: files, entitlements and mappings reference `scope_id`; publication ID and format are derived. Enforce unique object key, `(scope_id, version)` and at most one available file per scope (partial unique index); atomic retirement/replacement. The library is a query of effective grants, not a separate table. Import paid historical grants with original source identity, never migration-specific source kind. Optional refresh session-family and hashed credential ledger only after authentication approval; no duplicate token systems.
+Oban owns its generated job tables; AshAuthentication owns Token's generated metadata/identifiers. Custom resources use UUIDv7. `PublicationScope` makes stable rights a real foreign-key target: files, entitlements and mappings reference `scope_id`; publication ID and format are derived. Enforce unique object key, `(scope_id, version)` and at most one available file per scope (partial unique index); atomic retirement/replacement. The library is a query of effective grants, not a separate table. Import paid historical grants with original source identity, never migration-specific source kind.
 
 ### 2.2 Ownership invariants
 
@@ -125,7 +126,7 @@ Use the companion [KURA-BOOT-001](KURA-BACKEND-BOOTSTRAP-v0.3.0.md) and `kura-bo
 - KURA-02A: foundation, dependencies, Accounts User/Token installer output, domains, repo, supervision, health, CI; no unreviewed migrations.
 - KURA-02B: finish Accounts and Library resources, state machines, actions, constraints and tests.
 - KURA-02C: real fixture access and R2 proof, no production auth bypass.
-- KURA-03: integration resources, actual WordPress identity and purchase flow, durable Oban processing, retries, reconciliation, admin and staging proof.
+- KURA-03: integration resources, native reader authentication and verified store claim, purchase flow, durable Oban processing, retries, reconciliation, admin and staging proof.
 
 Use `mix ash.codegen <name> --dry-run`, review, generate, commit migrations/snapshots, then `mix ash.create` and `mix ash.migrate` on explicitly local DB. Oban installer owns framework migrations; no duplicate schema. Run `mix ash.codegen --check` in CI, fresh PostgreSQL migration, reversible rollback/reapply on disposable DB, format/compile/tests, database enforcement and authorization. `--dev` only on disposable DB. The complete migration procedure and SQL acceptance requirements are in KURA-BOOT-001.
 
@@ -148,30 +149,27 @@ If an operation spans file storage and SQLite, use idempotent recovery on restar
 
 ## 4. Authentication and authorization
 
-### 4.1 WordPress identity — approved KURA-03A local proof
+### 4.1 Native reader authentication and store claims
 
-Use the existing WordPress browser login and recovery. The reader generates an RFC 7636 verifier and sends only its S256 challenge to `POST /v1/auth/start`. Retain the returned state with the verifier. Open the supplied URL in the OS browser. Kura signs the nonce, start time, site, single client, exact claimed HTTPS callback and challenge. The transaction lasts ten minutes.
+KURA-03A-R adopts AshAuthentication 5.0.0-rc.22 native OTP on `Login`. Login email is unique; its unique `user_id` may remain null until verification. Keep the existing User UUID and Token resource. A User may have one optional, unique `(source_site, wp_user_id)` pair; imported contact information is separate from Login and never authenticates by email match. WordPress/WooCommerce owns commerce only. Do not synchronize passwords or sessions.
 
-WordPress requires an authenticated user and a separate confirmation nonce. It issues a random 256-bit code after confirmation and stores only its digest, user ID, credential-bound transaction digest and 90-second deadline. The callback fragment carries code and state. The app must compare state against the initiating transaction before sending code, state and verifier to Kura. Kura checks the signature and bindings, then signs the exact timestamped JSON body of a back-channel HTTPS POST to `/wp-json/kura/v1/redeem` using domain-separated HMAC-SHA256. No redirects or automatic retries. WordPress checks request freshness (30 seconds), transaction, verifier, current credentials and account status. Only a conditional delete affecting one row releases the identity. Restart on ambiguous failure.
+Use six-digit codes valid for five minutes, at most five verification attempts and three sends per 15 minutes. Only the latest code is valid. Use isolated test/dev email delivery only for local proof and HTTPS for transport. `POST /v1/auth/otp/request` accepts `{email}`; `POST /v1/auth/otp/verify` accepts `{email, otp}`, optional `recover: true` to revoke all existing sessions, and optional `store_claim`. An authenticated email change uses `POST /v1/auth/email/request` with `{email: new}` and `POST /v1/auth/email/verify` with `{email: new, old_otp, otp}`; verify both mailboxes and revoke old sessions after success.
 
-Kura uses only the verified site and WordPress ID. Serialize registration, lock the account through issuance and reject transactions started before the last security change. Require an active subject, framework signature and expiry, stored matching JTI and subject, reader purpose, configured site issuer and reader API audience. The 14-day bearer is local proof only. Store it in OS secure storage. Logout revokes one session. Disable and credential reset revoke all. Reactivation requires new authentication. No refresh endpoint or permanent online lifetime is approved.
+A store claim expires after 90 seconds and comes only from explicit confirmation by a signed-in store user and is bound to the intended login email. Kura redeems it once using a signed HTTPS `POST /wp-json/kura/v1/redeem` with `{code, email, time}`. The store validates the signature, freshness, binding and one-time use before returning its site and WordPress ID. Serialize linking and enforce uniqueness. Attach an unclaimed imported User UUID to a fresh verified Login, or attach an unlinked native User UUID to an unused store identity. Two distinct existing UUIDs are a conflict for review; never merge them silently. A failed or ambiguous claim never grants access.
 
-- Account disable and credential-reset/security events must reliably reach the reader service and revoke subject tokens; reconcile missed events. Check user active status and token revocation/presence on every private request. Do not require WordPress for every library request. A transient dependency outage is not a confirmed revocation.
-- Every private API action derives the actor from the authenticated session; authorization checks apply to every publication/file ID. Integration and admin endpoints require distinct scoped server credentials, not user tokens.
-
-Online session expiry and offline content authorization are separate concepts. A temporary network failure or inability to renew online authentication is not proof of a refund or logout.
+Issue a 14-day revocable bearer through the existing Token resource. Store it in OS secure storage. Logout revokes the presented token; recovery, email change and Kura account disable revoke all subject tokens. Require an active subject, valid signature, expiry, stored matching token and reader purpose on every private request. Apply authorization to every publication/file ID. Integration and admin endpoints use distinct scoped service credentials. No refresh endpoint or production activation is authorized by this decision. Online expiry does not revoke ownership or a valid offline authorization.
 
 ### 4.2 Offline authorization
 
 Approved MVP policy (owner decision 2026-12-13): server issues a per-account, per-installation signed library authorization snapshot with issuance time, expiry 30 days after issuance, effective scope IDs and file/version identifiers. Renew online only after successful authorization against current effective rights. A single signed snapshot is sufficient; no separate license server. Verify signature using a vetted library and embedded trusted public key; store snapshot privately with the local account. Retain prior valid snapshot on transient sync failures. The app verifies binding, scope, expiry and file integrity before opening offline. The installation identifier must be securely generated and persisted locally, not a hardware fingerprint. Prevent obvious clock rollback (persist last trusted server time; do not extend expiry when clock moves backward); robust offline time enforcement against compromised devices is not guaranteed.
 
-**Approved policy and remaining evidence:** permanent purchases remain owned unless legitimately revoked. Expired offline authorization locks access until online renewal; it does not revoke ownership. Baseline protection is OS-protected app-private storage, account isolation, secure credentials and integrity checks, subject to publishing rights. Additional encryption or certified DRM is a release requirement only where rights require it. Clock anomaly UX, actual device protection and catalogue bounds still require evidence; this is not certified DRM. Confirmed revocation must override any old local snapshot; stop ongoing playback/reading and invalidate affected scopes, without removing access supplied by another valid grant. Online session policy remains separately gated in KURA-03.
+**Approved policy and remaining evidence:** permanent purchases remain owned unless legitimately revoked. Expired offline authorization locks access until online renewal; it does not revoke ownership. Baseline protection is OS-protected app-private storage, account isolation, secure credentials and integrity checks, subject to publishing rights. Additional encryption or certified DRM is a release requirement only where rights require it. Clock anomaly UX, actual device protection and catalogue bounds still require evidence; this is not certified DRM. Confirmed revocation must override any old local snapshot; stop ongoing playback/reading and invalidate affected scopes, without removing access supplied by another valid grant. The 14-day online bearer and offline authorization have separate expiry and revocation rules.
 
 ## 5. WordPress integration
 
 ### 5.1 Boundaries
 
-One custom plugin provides the identity handoff, purchase/refund change detection, authenticated canonical order/line snapshot API, product mapping and small admin screens. Use WooCommerce CRUD APIs, not direct post-table queries, so HPOS is supported. Checkout must never wait for a remote reader API call. The existing commerce flow stays authoritative and unchanged except for the necessary queued integration hooks.
+One custom plugin provides verified store claims, purchase/refund change detection, authenticated canonical order/line snapshot API, product mapping and small admin screens. Use WooCommerce CRUD APIs, not direct post-table queries, so HPOS is supported. Checkout must never wait for a remote reader API call. The existing commerce flow stays authoritative and unchanged except for the necessary queued integration hooks.
 
 ### 5.2 Payment and refund rules
 
@@ -192,7 +190,7 @@ See KURA-BOOT-001 for job configuration, actor policies, lifecycle and failure t
 
 #### 03C fixture contract
 
-Send at most 2 KiB of UTF-8 JSON to the event route. Use exactly one of these bodies. Generate a UUID once and persist the exact bytes before delivery.
+Send at most 2 KiB of UTF-8 JSON to the event route. Use one of these bodies. Generate a UUID once and persist the exact bytes before delivery.
 
 ```jsonl
 {"event_id":"018f772b-341e-7b91-b862-2cf1b97de036","source_site":"fixture","type":"order.changed","wp_order_id":42}
@@ -201,11 +199,9 @@ Send at most 2 KiB of UTF-8 JSON to the event route. Use exactly one of these bo
 
 Require the configured site and a positive signed 64-bit subject ID. Reject duplicate keys, extra fields and mixed subjects. Send a fresh decimal Unix second in `X-Kura-Time` and lowercase hex HMAC-SHA256 of `event.` followed by the timestamp, a period and the raw bytes in `X-Kura-Signature`. Allow 300 seconds of clock skew. Hash only the body for deduplication. Acknowledge with 202 or 200 and the matching event ID, body SHA-256 and durable receipt status. Keep unconfirmed deliveries visible after retry exhaustion.
 
-Use a separate authenticated HTTPS read credential for canonical snapshots. Neither key may serve identity, mapping or reader requests. Require explicit completeness and matching site, type and subject. An order read must identify the owner, settlement and refund evidence, line count and every line with its original ID, product, variation, quantity and recorded revision and scopes. Only the isolated test adapter may attest synthetic settlement. An account read should return only the verified ID, email, display name, authoritative access state and ordered security change evidence. An unknown state cannot authorize registration or reactivation.
+Use a separate authenticated HTTPS read credential for canonical snapshots. Neither key may serve claim redemption, mapping or reader requests. Require explicit completeness and matching site, type and subject. An order read identifies the owner, settlement and refund evidence, line count and every line with its original ID, product, variation, quantity and recorded revision and scopes. Only the isolated test adapter may attest synthetic settlement. Store account contact data is not reader authentication or authority to revoke Kura sessions. Purchase notifications cannot reactivate a disabled Kura user.
 
-The approved fixture supplies a positive monotonic `security_revision`, current `access` and the last explicit `reactivated_at_revision` (zero if none). Kura locks the WordPress identity before reading account state and records the revision on User. An older revision cannot overwrite the account. A newer revision revokes sessions even when a missed disable and reactivation leave access active. Only an account event with a newer explicit reactivation can enable a disabled reader. Purchase events cannot reactivate anyone. A profile update cannot change site or owner.
-
-An account notification alone cannot enroll a reader. If it arrives before registration, the receipt can finish as `unknown_reader`. Under the same identity lock, first verified sign-in and eligible purchase registration check for any prior account receipt for that site and WordPress user. If one exists, read current account evidence before creating the user. A disabled or unavailable account cannot enroll. A stale account read cannot supersede a newer purchase revision. Store the current profile and security revision together and leave terminal receipts unchanged. This check runs only at enrollment.
+Account snapshots carry a site-scoped store ID, contact email, display name, access, monotonic security revision and last explicit reactivation revision. Reject stale or contradictory state. A store restriction blocks new claims and grant delivery until a newer canonical account event proves reactivation. It does not disable the Kura reader, reset a login or revoke an existing grant. A confirmed refund still applies. Record unknown readers without enrolling them. Under the store identity lock, check prior account receipts against a fresh canonical snapshot before first enrollment. Never copy passwords, sessions, addresses or payment credentials.
 
 WordPress saves immutable notification bytes in its prefixed `kura_events` table. Action Scheduler claims deliveries for up to six attempts. Hourly repair revisits up to 100 orders, 100 relevant readers and 100 pending deliveries per pass. It compares change markers and reschedules missing deliveries. The canonical read posts the typed message to `/wp-json/kura/v1/snapshot` with the same signing scheme and the separate `snapshot.` purpose and key. For purchases, require exact manifest membership and multiplicity, unique line IDs, historical scope equality and unchanged owner and line evidence on later applications. A rebuilt identity after application requires review.
 
@@ -223,7 +219,7 @@ If the selected line was withheld before delivery, release only its hold and enq
 
 WordPress advances by 50 orders per 100-order page and revisits known orders that lose sold metadata. The existing repair job schedules up to 20 known orders due for review after one day, skipping pending work and unresolved terminal failures. Each observation uses the normal durable receipt path. Staff with `kura_manage_integration` can inspect, reconcile, replay or correct one order. Require a nonce and a separate operator signature. Record the actor, operation, reason, correlation, affected records and outcome. A missing response leaves the local outcome unconfirmed.
 
-The store must identify its disable authority and durable security history before release. WordPress 7.2 can fire `wp_set_password` before persistence in `wp_update_user` and after persistence in `wp_set_password`. A hook counter alone cannot recover a missed reset or a disable followed by reactivation. Never send or retain credential material for comparison.
+Kura owns reader disable and session revocation. Store password and session changes do not synchronize to Kura.
 
 ### 5.4 Administration
 
@@ -250,23 +246,24 @@ The following routes are proposed names for KURA-02/03, not a requirement for an
 | Method and path | Actor | Responsibility |
 |---|---|---|
 | POST /v1/staff/offer | Signed WordPress operator | Inspect, replace or confirm the local revision of one exact offer. |
-| `POST /v1/auth/start` | Native app | Bind a browser transaction to an S256 challenge. |
-| `POST /v1/auth/exchange` | Native app | Redeem verified code and PKCE verifier; issue session. |
-| `POST /v1/auth/refresh` (conditional) | Native app | Only if the KURA-03 silent rotating refresh design is approved; otherwise not exposed. |
+| `POST /v1/auth/otp/request` | Native app | Request OTP with `{email}`. |
+| `POST /v1/auth/otp/verify` | Native app | Verify `{email, otp}` with optional `recover` and `store_claim`. |
+| `POST /v1/auth/email/request` | User session | Request change to `{email: new}`. |
+| `POST /v1/auth/email/verify` | User session | Verify `{email: new, old_otp, otp}`; revoke old sessions. |
 | `POST /v1/auth/logout` | User session | Revoke session; local logout proceeds even if offline. |
 | `GET /v1/library` | User session | Complete effective library + signed offline authorization; no order history or R2 URLs. |
 | `POST /v1/files/{file_id}/download` | User session | Check active entitlement and file availability; return short-lived GET URL and integrity metadata. |
-| `POST /v1/integrations/woocommerce/events` | WordPress service | Signed order or account notification; durable receipt and queued canonical application. HTTP 202 is receipt only. |
+| `POST /v1/integrations/woocommerce/events` | WordPress service | Signed order or store-account notification; durable receipt and queued canonical application. HTTP 202 is receipt only. |
 | `GET /health/live`, `GET /health/ready` | Monitoring | Minimal process/readiness indicators, no secrets or customer data. |
 
-Add only the minimal admin endpoints required by the WordPress admin UI (publication/file/mapping/grant commands, event diagnostics, replay). WordPress exposes a signed internal order snapshot endpoint and identity handoff routes; exact names and payloads are finalized in KURA-03. Avoid a generic arbitrary remote query endpoint.
+Add only the minimal admin endpoints required by the WordPress admin UI (publication/file/mapping/grant commands, event diagnostics, replay). WordPress exposes narrowly scoped signed internal order snapshot and one-time claim redemption endpoints. Avoid a generic arbitrary remote query endpoint.
 
 KURA-04A fixture contract
 
-- The exchange response includes `account_id` from the verified Kura user, `access_token`, `token_type` (Bearer) and `expires_at` from the existing 14-day JWT. Times are Unix seconds. The app keeps the verifier and state in memory until cancellation, exchange or the ten-minute deadline. Restarting ends the transaction.
+- The OTP verification response includes `account_id` from the verified Kura user, `access_token`, `token_type` (Bearer) and `expires_at` from the 14-day bearer. Times are Unix seconds.
 - Send one `X-Kura-Installation` header containing the 43-character unpadded base64url installation identifier. A missing or malformed header returns 400. Phoenix derives the actor from the bearer. The server signs the result of one consistent library read. Missing fixture signing material returns 503.
 - The JSON response contains `complete: true`, `publications` and `offline_authorization`. The latter holds standard base64 `payload` and `signature`. Verify Ed25519 against the exact decoded payload bytes with the build's pinned public key, then parse the UTF-8 JSON. It contains `sub` (account ID), `installation`, `iat`, `exp` (iat + 2,592,000) and `catalogue`. The catalogue must equal the complete response after removing the proof. Each scope carries its stable ID, key, format, availability and either a null file or the file ID, version, SHA-256, MIME type and byte length. See [public test vectors](../app/test/offline.json).
-- SQLite keys the verified response and last observed time by account and a random local enrollment ID held with the secure session. Reauthentication within an uninterrupted enrollment preserves this ID. A new enrollment cannot reuse an earlier signed cache. Reverify before displaying cached titles. Lock on rollback or expiry. A verified replacement can renew access. A locally expired bearer requires browser sign-in for sync and leaves valid offline rights intact. An explicit API denial during a valid session clears local access. Logout locks access immediately and attempts remote revocation once. Logout and confirmed denial record pending cleanup in SQLite before deleting the secure session and catalogue. Clear the marker only after both operations succeed. Retry incomplete cleanup before restoring access. If SQLite cannot record the marker, still remove the secure session. If neither store can persist changes, report incomplete sign-out and require retry before closing. Offline logout leaves the server token subject to its original expiry.
+- SQLite keys the verified response and last observed time by account and a random local enrollment ID held with the secure session. Reauthentication within an uninterrupted enrollment preserves this ID. A new enrollment cannot reuse an earlier signed cache. Reverify before displaying cached titles. Lock on rollback or expiry. A verified replacement can renew access. A locally expired bearer requires native OTP sign-in for sync and leaves valid offline rights intact. An explicit API denial during a valid session clears local access. Logout locks access immediately and attempts remote revocation once. Logout and confirmed denial record pending cleanup in SQLite before deleting the secure session and catalogue. Clear the marker only after both operations succeed. Retry incomplete cleanup before restoring access. If SQLite cannot record the marker, still remove the secure session. If neither store can persist changes, report incomplete sign-out and require retry before closing. Offline logout leaves the server token subject to its original expiry.
 
 For initial catalogue sizes prefer a single complete library snapshot. A successful empty complete snapshot is authoritative; an incomplete response, timeout, malformed signature or failed page is not. If measured size later requires pagination, implement a consistent snapshot token and apply only when the full result is received. Do not build delta synchronization prematurely.
 
@@ -289,7 +286,7 @@ Download response: `file_id`, version, `url`, `expires_at`, byte length and SHA-
 ```text
 app/lib/
   app/             # Shell, theme, localization, routing
-  auth/            # Browser handoff, session, secure credentials
+  auth/            # Native OTP, session, secure credentials
   library/         # Cached catalog, sync, filters, details
   downloads/       # Download coordinator, protected storage, verification
   readers/         # EPUB, PDF and audio adapters; position persistence
@@ -342,7 +339,7 @@ A structured index maps source book, chapter and verse labels to exact destinati
 | Old purchase restores access | Re-evaluate current source under order serialization; refund/source invariants. |
 | Local file sharing | App-private storage, OS protection, backup exclusions, account isolation, no export; documented threat limits. |
 | Malicious publication | Trusted uploader capability, file limits, archive/parser validation, disable unnecessary reader script/network privileges and unsafe navigation. |
-| Abuse | Rate-limit sign-in/exchange, refresh, integration and download-authorization endpoints using existing platform/proxy or lightweight service controls; do not add Redis solely for this. |
+| Abuse | Rate-limit OTP, integration and download-authorization endpoints using existing platform/proxy or lightweight service controls; do not add Redis solely for this. |
 | Cache/data leak | Private no-store API responses, separate environments, sanitized logs, no public library cache. |
 | Data loss | Automated PostgreSQL backups, R2 originals/manifest backup, restoration drill; WordPress integration configuration backed up. |
 
@@ -351,6 +348,8 @@ Deploy the Phoenix service as a single release/container or ordinary service on 
 The existing BookKart security issues warrant an independent remediation task immediately: inventory deployed WooCommerce keys and permissions, rotate/retire exposed credentials safely, assess stored passwords and shared encryption keys, and investigate any actual compromise. Do not assume that replacement alone remediates past exposure. No production secrets or changes are authorized by this spec.
 
 ## 10. Migration and release
+
+KURA-05 includes native activation and external store identity. Run repeatable, idempotent dry runs before any activation. A verified one-time claim binds the store identity to the intended verified login as described in section 4.1. Preserve existing User UUIDs, original source purchase keys, refund history and independent grants. Record identity conflicts, guests, missing mappings, uncertain refunds and failed claims as explicit exceptions; never infer ownership from contact email or silently merge users. Reconcile source counts and effective rights, including changes during the import window, and review every unexplained difference and the rollback plan. No migration or production activation is authorized here.
 
 1. Inventory installed WordPress sites/plugins, legacy purchase and free-content rules, product/variation IDs, guest orders, manual grants, refund history, file formats/versions and existing store app identifiers. Identify the authoritative source for each.
 2. Create a reviewed mapping from historical product/line scope to publications/files; copy originals to private R2, hash and verify them; avoid putting legacy public URLs into the new API.
@@ -369,7 +368,7 @@ The existing BookKart security issues warrant an independent remediation task im
 | T-04 | Two purchases of same title; refund one | Remaining grant preserves access; no duplicate visual title. |
 | T-05 | EPUB-only purchase, separately sold MP3, bundle, mapping edited later | Exact sold scope enforced; historical rights unchanged. |
 | T-06 | Failed event, scheduler downtime, reconciliation overlap, unmapped/guest order | Retry/reconcile without missing or duplicate grants; ambiguous cases visible and not guessed. |
-| T-07 | Forged signature, replay, invalid code/PKCE, token expiry/revocation (rotation if approved), IDOR | Denied; no unauthorized mutation or URL. |
+| T-07 | Forged signature, replay, invalid or expired OTP and claim, token expiry/revocation, IDOR | Denied; no unauthorized mutation or URL. |
 | T-08 | Cached library offline, server 500/timeout, malformed response, complete empty success | Preserve valid cache on failures; apply only authoritative complete success. |
 | T-09 | Cross-account switch during refresh/download/playback; logout offline | Old session cannot update new cache or expose old file; local access stops immediately. |
 | T-10 | R2 expired URL, bad hash, wrong range/version, disk full, kill during finalization | Recover safely; never open incomplete/unverified file. |
@@ -387,12 +386,12 @@ Use unit tests for state/eligibility decisions, integration tests with real Post
 |---|---|
 | KURA-01 | Standalone lab only; selected engines, real fixture proof, device/OS baseline, protected storage feasibility, legacy feature inventory. |
 | KURA-02 | A: scaffold Phoenix/Ash/Repo/CI; B: core resource definitions and migrations; C: authorized library and R2 download proof; finalize scope/version and offline policy. |
-| KURA-03 | Small plugin, actual identity exchange, paid/refund events, retries/reconciliation, admin UI; staging E2E and account ownership proof. |
+| KURA-03 | Small plugin, native OTP and verified store claims, paid/refund events, retries/reconciliation, admin UI; staging E2E and account ownership proof. |
 | KURA-04 | Flutter integrated local-first library, protected downloads, localized polished UI, account/session isolation and performance. |
 | KURA-05 | Idempotent migration, dry-run evidence, source reconciliation and store continuity. |
 | KURA-06 | Security and recovery tests, release builds, privacy/store checks and controlled deployment. |
 
-Keep each slice bounded. Record unrelated findings separately instead of expanding a slice. Architecture decisions not yet approved: final identity/session implementation, canonical order synchronization details (revision alternative only if justified), exact package versions, minimum OS, additional protection required by publishing rights, clock anomaly UX, catalogue size/format limits, historical mappings, partial refund semantics, hosting target, backup retention and store listing continuity. Proposed route names, session lifetimes, retry budget/backoff and signed snapshot implementation are defaults subject to validation; no infrastructure or production data has been changed.
+Keep each slice bounded. Record unrelated findings separately instead of expanding a slice. Architecture decisions not yet approved: canonical order synchronization details (revision alternative only if justified), exact package versions, minimum OS, additional protection required by publishing rights, clock anomaly UX, catalogue size/format limits, historical mappings, partial refund semantics, hosting target, backup retention and store listing continuity. Retry budget/backoff and signed snapshot implementation remain subject to validation; no infrastructure or production data has been changed.
 
 ## 13. Revision and repository handling
 
@@ -413,7 +412,6 @@ Public documentation checked 2026-12-13; verify again when pinning dependencies 
 - [R2 pricing](https://developers.cloudflare.com/r2/pricing/) — current storage/operations and egress policy.
 - [WooCommerce HPOS](https://developer.woocommerce.com/docs/features/orders/high-performance-order-storage/), [order queries](https://developer.woocommerce.com/docs/features/orders/wc-get-orders/) and [payment gateway API](https://developer.woocommerce.com/docs/features/payments/payment-gateway-api/) — order authority, CRUD and payment completion.
 - [Action Scheduler API](https://actionscheduler.org/api/) — native job scheduling.
-- [RFC 8252: OAuth for Native Apps](https://datatracker.ietf.org/doc/html/rfc8252) — browser-based authorization and PKCE.
 - [flutter_readium](https://pub.dev/packages/flutter_readium), [flureadium](https://pub.dev/packages/flureadium), [pdfrx](https://pub.dev/packages/pdfrx) (fallback candidate), [just_audio](https://pub.dev/packages/just_audio), [just_audio_background](https://pub.dev/packages/just_audio_background) — candidate libraries; runtime compatibility remains unproven.
 - [Android app-specific storage](https://developer.android.com/training/data-storage/app-specific), [Android backup rules](https://developer.android.com/identity/data/autobackup), [Apple file protection](https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files) — OS-level baseline; validate actual configuration.
 - [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) and [Google Play consumption-only guidance](https://support.google.com/googleplay/android-developer/answer/10281818?hl=en) — release policy.

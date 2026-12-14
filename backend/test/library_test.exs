@@ -341,7 +341,7 @@ defmodule Kura.LibraryTest do
 
       assert {:ok, []} = Ash.read(PublicationScope, action: :owned, actor: %{id: a.id})
       assert [_] = owned(a)
-      event = %VerifiedEvent{source_site: "fixture", wp_user_id: 1, action: :disable}
+      event = %Kura.Accounts.SecurityAction{user_id: a.id, action: :disable}
       Ash.update!(a, %{}, action: :disable, actor: event)
       assert [] = owned(a)
     end
@@ -356,7 +356,7 @@ defmodule Kura.LibraryTest do
     {:ok, token, _} =
       AshAuthentication.Jwt.token_for_user(
         user,
-        %{"kura_issuer" => "fixture", "kura_audience" => "reader-api"},
+        %{"kura_issuer" => "kura", "kura_audience" => "reader-api"},
         purpose: :reader
       )
 
@@ -479,7 +479,7 @@ defmodule Kura.LibraryTest do
     assert {:error, :denied} = Reader.download(a, verified.id)
     {:ok, _} = purchase(ctx.scope, a, 2)
     assert {:ok, _} = Reader.download(a, verified.id)
-    event = %VerifiedEvent{source_site: "fixture", wp_user_id: 1, action: :disable}
+    event = %Kura.Accounts.SecurityAction{user_id: a.id, action: :disable}
     Ash.update!(a, %{}, action: :disable, actor: event)
     assert {:error, :denied} = Reader.download(a, verified.id)
     assert {:error, :denied} = Reader.snapshot(a)

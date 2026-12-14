@@ -13,7 +13,12 @@ defmodule Kura.AccountsTest do
     )
   end
 
-  defp transition(user, action), do: Ash.update(user, %{}, action: action, actor: event(action))
+  defp transition(user, action),
+    do:
+      Ash.update(user, %{},
+        action: action,
+        actor: %Kura.Accounts.SecurityAction{user_id: user.id, action: action}
+      )
 
   test "UUIDv7, signed bigint and database identity independent of email" do
     assert {:ok, %{id: id, status: :active}} = register()
@@ -46,7 +51,13 @@ defmodule Kura.AccountsTest do
     assert {:error, %Ash.Error.Forbidden{}} = Ash.read(User)
     assert {:error, %Ash.Error.Forbidden{}} = Ash.read(Token)
 
-    for actor <- [nil, user, event(:disable, 1), event(:reactivate)] do
+    for actor <- [
+          nil,
+          user,
+          event(:disable),
+          event(:reactivate),
+          %Kura.Accounts.SecurityAction{action: :disable, user_id: Ecto.UUID.generate()}
+        ] do
       assert {:error, _} = Ash.update(user, %{}, action: :disable, actor: actor)
     end
 

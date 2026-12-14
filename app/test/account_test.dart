@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -17,8 +16,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 const owner = '00000000-0000-7000-8000-000000000001';
 const issued = 1800000000;
 final installation = 'a' * 43;
-final state = 'fixture.${'z' * 43}';
-final link = 'https://reader.invalid/login#code=${'b' * 43}&state=$state';
 final vectors = jsonDecode(File('test/offline.json').readAsStringSync());
 final key = vectors['public'] as String;
 Json response([int index = 0]) =>
@@ -27,7 +24,9 @@ Json response([int index = 0]) =>
 class Fixture extends ReaderApi {
   Fixture() : super(Uri.https('api.invalid'));
   String user = owner;
-  String? challenge;
+  String? lastToken;
+  Json? verifyBody;
+  String? verifyToken;
   int reads = 0;
   bool revoked = false;
   Future<Json> Function() library = () async => response();
@@ -38,22 +37,18 @@ class Fixture extends ReaderApi {
     String? token,
     String? installation,
   }) async {
+    lastToken = token;
     switch (path) {
-      case '/v1/auth/start':
-        challenge = body!['challenge'];
-        expect(body.keys, ['challenge']);
-        return {
-          'state': state,
-          'url':
-              'https://wp.invalid/wp-admin/admin-post.php?action=kura_authorize&state=$state',
-        };
-      case '/v1/auth/exchange':
-        expect(
-          encode(sha256.convert(ascii.encode(body!['verifier'])).bytes),
-          challenge,
-        );
-        expect(body['state'], state);
-        expect(body['code'], 'b' * 43);
+      case '/v1/auth/otp/request':
+      case '/v1/auth/email/request':
+        expect(body!['email'], 'reader@example.com');
+        return {};
+      case '/v1/auth/otp/verify':
+      case '/v1/auth/email/verify':
+        verifyBody = body;
+        verifyToken = token;
+        expect(body!['email'], 'reader@example.com');
+        expect(body['otp'], '123456');
         return {
           'account_id': user,
           'token_type': 'Bearer',
@@ -116,8 +111,8 @@ void main() {
   late FaultVault vault;
   Account create() => Account(api, db, vault, key, () => time);
   Future<void> signIn() async {
-    await model.start((url) async => url.host == 'wp.invalid');
-    await model.callback(link);
+    await model.requestCode('reader@example.com');
+    await model.verifyCode('reader@example.com', '123456');
   }
 
   setUp(() async {
@@ -146,8 +141,14 @@ void main() {
         );
       }),
     );
-    await client.request('/v1/auth/start', body: {'challenge': 'fixture'});
-    await client.request('/v1/auth/exchange', body: {'state': 'fixture'});
+    await client.request(
+      '/v1/auth/otp/request',
+      body: {'email': 'reader@example.com'},
+    );
+    await client.request(
+      '/v1/auth/otp/verify',
+      body: {'email': 'reader@example.com', 'otp': '123456'},
+    );
     await client.request(
       '/v1/library',
       token: 'fixture',
@@ -209,30 +210,38 @@ void main() {
     expect(model.installation, first.installation);
     first.dispose();
   });
-  test('exact callback and state, cancellation, replay and recovery', () async {
-    for (final invalid in [
-      link.replaceFirst('https:', 'http:'),
-      link.replaceFirst('invalid/', 'invalid:443/'),
-      link.replaceFirst('/login', '/login/'),
-      link.replaceFirst('#', '?'),
-      '$link&state=$state',
-      '${link}x',
-    ]) {
-      await model.start((_) async => true);
-      await model.callback(invalid);
-      expect(model.phase, Phase.signedOut);
-      expect(model.status, Status.failed);
-    }
-    await model.start((_) async => true);
+  test(
+    'claim, recovery and email change use the authenticated contract',
+    () async {
+      await model.requestCode('reader@example.com');
+      await model.verifyCode(
+        'reader@example.com',
+        '123456',
+        storeClaim: 'c' * 43,
+        recover: true,
+      );
+      expect(model.account, owner);
+      expect(api.verifyBody!['store_claim'], 'c' * 43);
+      expect(api.verifyBody!['recover'], isTrue);
+      expect(api.verifyToken, isNull);
+      await model.requestCode('reader@example.com', change: true);
+      expect(api.lastToken, 'fixture');
+      await model.verifyCode('reader@example.com', '123456', oldOtp: '654321');
+      expect(api.verifyBody!['old_otp'], '654321');
+      expect(api.verifyToken, 'fixture');
+      expect(model.account, owner);
+      expect(model.authorized, isTrue);
+    },
+  );
+  test('cancelled code and verification cannot install a session', () async {
+    await model.requestCode('reader@example.com');
     model.cancel();
-    await model.callback(link);
+    await model.verifyCode('reader@example.com', '123456');
     expect(model.account, isNull);
     await signIn();
-    await model.callback(link);
-    expect(api.reads, 1);
     expect(model.books.single['title'], 'Veld');
   });
-  test('OTP signatures bind account, installation, complete scope and file metadata', () async {
+  test('Offline signatures bind account, installation, complete scope and file metadata', () async {
     for (final change in <void Function(Json)>[
       (r) => r['complete'] = false,
       (r) => r['publications'] = [],
@@ -431,7 +440,65 @@ void main() {
     expect(model.books, isEmpty);
     expect(await db.query('library'), isEmpty);
   });
-  testWidgets('bilingual controls and ten-minute cancellation at large text', (
+  testWidgets('native OTP form offers store claim and requires six digits', (
+    tester,
+  ) async {
+    await tester.pumpWidget(MaterialApp(home: OtpPage(model, false)));
+    expect(find.text('Store claim (optional)'), findsOneWidget);
+    expect(find.text('Sign out other sessions'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'reader@example.com');
+    tester.testTextInput.hide();
+    await tester.pump();
+    await tester.ensureVisible(find.text('Send code'));
+    await tester.tap(find.text('Send code'));
+    await tester.pumpAndSettle();
+    expect(model.codeSent, isTrue);
+    await tester.ensureVisible(find.text('Six-digit code'));
+    expect(find.text('Six-digit code'), findsOneWidget);
+    final button = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Verify code'),
+    );
+    expect(button.onPressed, isNull);
+    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Verify code'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Afrikaans email change labels both codes at large text', (
+    tester,
+  ) async {
+    await tester.runAsync(signIn);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            textScaler: TextScaler.linear(1.6),
+            disableAnimations: true,
+          ),
+          child: OtpPage(model, true, change: true),
+        ),
+      ),
+    );
+    expect(find.text('Nuwe e-posadres'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'reader@example.com');
+    await tester.pump();
+    await tester.ensureVisible(find.text('Stuur kode'));
+    await tester.tap(find.text('Stuur kode'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kode na huidige e-pos gestuur'), findsOneWidget);
+    expect(find.text('Kode na nuwe e-pos gestuur'), findsOneWidget);
+    expect(find.text('Stuur nog ’n kode'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('bilingual controls and cancellation at large text', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -445,10 +512,11 @@ void main() {
       ),
     );
     expect(find.text('Meld aan'), findsOneWidget);
-    await model.start((_) async => true);
+    await model.requestCode('reader@example.com');
     await tester.pump();
     expect(find.text('Kanselleer'), findsOneWidget);
-    await tester.pump(const Duration(minutes: 10));
+    model.cancel();
+    await tester.pump();
     expect(model.phase, Phase.signedOut);
     await tester.pumpWidget(
       MaterialApp(home: Scaffold(body: AccountControls(model, false))),
