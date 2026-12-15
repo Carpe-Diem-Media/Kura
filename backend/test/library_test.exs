@@ -471,6 +471,18 @@ defmodule Kura.LibraryTest do
              json_response(staff("lookup", %{identity: store.id}), 200)
   end
 
+  test "staff cannot grant a published scope to a disabled native reader", ctx do
+    publish(ctx)
+    native = Ash.create!(User, %{}, action: :activate, authorize?: false)
+    event = %Kura.Accounts.SecurityAction{user_id: native.id, action: :disable}
+    Ash.update!(native, %{}, action: :disable, actor: event)
+
+    input = %{reader: native.id, target: ctx.scope.id, operation: Ecto.UUID.generate()}
+    assert staff("grant", input).status == 409
+    assert Ash.read!(Entitlement, actor: actor(:read)) == []
+    assert audit() == []
+  end
+
   test "staff grant retry, independent access and final download denial", ctx do
     %{current: file} = publish(ctx)
     native = Ash.create!(User, %{}, action: :activate, authorize?: false)
