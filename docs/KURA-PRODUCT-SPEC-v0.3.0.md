@@ -109,19 +109,28 @@ Existing purchasers activate a native Kura login and explicitly confirm their si
 
 ## 4. Experience specification
 
-Use simple, accessible, branded interfaces. The main shell has Home, Library, Downloads and Profile. Home is a compact continue-reading/listening view derived from local data, not another network-dependent dashboard. Library is the primary destination.
+Use simple, accessible, branded interfaces. The three destinations are Home / Tuis, Library / Biblioteek and Profile / Profiel. Home uses local activity for separate reading and listening shortcuts, recent titles and quick access to offline copies. Library is the primary destination.
 
 | Screen | Minimum experience |
 |---|---|
 | Sign-in | Native email one-time code, clear errors and recovery guidance. No WordPress password or session synchronization. |
 | Home | Continue last publication; recent items; offline status where relevant. |
-| Library | Search by title/author; all, e-books, audiobooks and downloaded filters; simple cover grid or accessible list. |
-| Publication detail | Owned formats only, Read/Listen or Download, progress and remove-download action. No checkout or redundant storefront request. |
+| Library | Show all owned publications. Search by title or author and filter by format or offline availability. Show preparation and recovery status per format. |
+| Publication detail | Read, listen or make an owned format available offline. Show progress and explain that removing a copy frees space and preserves ownership. No checkout or redundant storefront request. |
 | EPUB | Clean reading canvas, contents, typography controls, theme, progress, resume. |
 | PDF | Page number, zoom/pan, page navigation and resume. |
 | MP3 | Cover, duration, position, playback speed, seek and lock-screen/background playback. |
-| Downloads | Queued, active, paused/failed and ready items; size and removal controls. |
-| Profile | Account identity, sync status, language, sign-out, support and privacy information. |
+| Kura storage (from Library or Profile) | Show interrupted work first, progress, sizes, pause, cancel, retry and removal. |
+| Profile | Account identity, store claims at sign-in, recovery, sync, sign-out, language, storage, support and privacy information. |
+
+| English | Afrikaans |
+|---|---|
+| Make available offline | Maak vanlyn beskikbaar |
+| Available offline | Vanlyn beskikbaar |
+| Preparing for offline use | Berei voor vir vanlyn gebruik |
+| Try again | Probeer weer |
+| Remove offline copy | Verwyder vanlyn kopie |
+| Kura storage | Kura-berging |
 
 Use platform text scaling, contrast, meaningful screen-reader labels, sufficiently large touch targets, and clear Afrikaans terminology. Do not use colour alone to convey status. No final visual style is approved by this specification; use a restrained Kura brand treatment consistent with the existing Voelgoed customer experience and validate the actual screens in KURA-04. No comprehensive design system is required.
 

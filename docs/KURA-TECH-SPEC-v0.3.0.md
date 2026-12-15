@@ -281,6 +281,10 @@ Download response: `file_id`, version, `url`, `expires_at`, byte length and SHA-
 
 ## 8. Flutter implementation
 
+Home / Tuis, Library / Biblioteek and Profile / Profiel share the verified library. Library and Profile open Kura storage / Kura-berging. Use the [offline terms in Product §4](KURA-PRODUCT-SPEC-v0.3.0.md#4-experience-specification) for actions, errors and accessibility labels. Keep download states internal. Expired access locks copies. Only a successfully verified and committed catalogue can confirm a removed scope.
+
+PostgreSQL owns `Publication.cover_url`. Staff may enter a URL, select a Media Library image or explicitly choose a WooCommerce offer mapped to this publication. Never infer a product from mapping order. Flutter reads signed metadata and caches public artwork separately from protected files. Accept only the configured HTTPS origin without credentials, query, fragment or redirects. Use a local placeholder when artwork is unavailable. No WordPress API or storefront lookup during app startup or rendering.
+
 ### 8.1 Small module layout
 
 ```text

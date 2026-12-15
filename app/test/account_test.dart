@@ -323,10 +323,12 @@ void main() {
         api.library = () async => broken;
         await restarted.refresh();
         expect(restarted.books, hasLength(1));
+        expect(restarted.status, Status.offline);
       }
       api.library = () async => response(1);
       await restarted.refresh();
       expect(restarted.books, isEmpty);
+      expect(restarted.status, Status.accessRemoved);
       expect(restarted.authorized, isTrue);
       await model.restore();
       expect(model.books, isEmpty);
@@ -490,7 +492,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(MaterialApp(home: OtpPage(model, false)));
-    expect(find.text('Store claim (optional)'), findsOneWidget);
+    expect(find.text('Link code (optional)'), findsOneWidget);
     expect(find.text('Sign out other sessions'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'reader@example.com');
     tester.testTextInput.hide();
