@@ -13,6 +13,7 @@ import 'downloads.dart';
 import 'reader_api.dart';
 import 'session.dart';
 import 'shell.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -115,10 +116,7 @@ class _ReaderState extends State<Reader> {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     scaffoldMessengerKey: messenger,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff15584e)),
-      scaffoldBackgroundColor: const Color(0xfffaf8f1),
-    ),
+    theme: kuraTheme(),
     home: account != null && session != null
         ? LibraryShell(
             account: account!,

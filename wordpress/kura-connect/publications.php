@@ -36,6 +36,53 @@ function library_request(string $service, string $command, array $input, string 
     return is_array($result) ? $result : $failure;
 }
 
+function approved_cover_url(string $url): bool {
+    if ($url === '') return true;
+    if (!defined('KURA_COVER_ORIGIN')) return false;
+    $origin = wp_parse_url(KURA_COVER_ORIGIN);
+    $parts = wp_parse_url($url);
+    if (!$origin || !$parts || ($origin['scheme'] ?? '') !== 'https' || ($parts['scheme'] ?? '') !== 'https'
+        || empty($origin['host']) || empty($parts['host']) || isset($origin['user']) || isset($origin['pass'])
+        || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+        || isset($origin['query']) || isset($origin['fragment']) || !in_array($origin['path'] ?? '', ['', '/'], true)) return false;
+    return strtolower($origin['host']) === strtolower($parts['host'])
+        && ($origin['port'] ?? 443) === ($parts['port'] ?? 443);
+}
+
+function publication_attachment_url(int $id): ?string {
+    if ($id < 1 || !wp_attachment_is_image($id)) return null;
+    $url = wp_get_attachment_url($id);
+    return is_string($url) ? $url : null;
+}
+
+function publication_cover(array $post, string $id): ?string {
+    $source = $post['cover_source'] ?? 'manual';
+    if ($source === 'manual') {
+        $url = trim(sanitize_text_field($post['cover_url'] ?? ''));
+        if ($id !== '' && !approved_cover_url($url)) {
+            $current = publication_request('details', ['id' => $id]);
+            if (isset($current['cover_url']) && is_string($current['cover_url']) && $current['cover_url'] === $url) return $url;
+        }
+    } elseif ($source === 'media') {
+        $attachment = filter_var($post['cover_attachment'] ?? '', FILTER_VALIDATE_INT);
+        $url = publication_attachment_url((int) $attachment);
+    } elseif ($source === 'product' && $id !== '') {
+        if (!current_user_can(MAP_CAP)) return null;
+        $product = filter_var($post['cover_product'] ?? '', FILTER_VALIDATE_INT);
+        $variation = filter_var($post['cover_variation'] ?? '', FILTER_VALIDATE_INT);
+        if (!$product || $product < 1 || $variation === false || $variation < 0 || !exact_offer($product, $variation)) return null;
+        $details = publication_request('details', ['id' => $id]);
+        $offer = staff_request('inspect', ['wp_product_id' => $product, 'wp_variation_id' => $variation]);
+        if (!$offer || empty($offer['revision']) || !isset($details['scopes']) || !is_array($details['scopes'])
+            || !array_intersect($offer['scope_ids'], array_column($details['scopes'], 'id'))) return null;
+        $item = wc_get_product($variation ?: $product);
+        $attachment = $item ? $item->get_image_id() : 0;
+        if (!$attachment && $variation) $attachment = wc_get_product($product)->get_image_id();
+        $url = publication_attachment_url((int) $attachment);
+    } else return null;
+    return is_string($url) && approved_cover_url($url) ? $url : null;
+}
+
 function publication_upload(string $scope, string $path, string $reason): array {
     $size = filesize($path);
     if (!$size || $size > 128 * MB_IN_BYTES) return ['error' => 'too_large'];
@@ -63,8 +110,30 @@ function catalogue_url(string $id = ''): string {
 add_action('admin_menu', static function () {
     $hook = add_submenu_page('woocommerce', 'Kura publications', 'Kura publications', PUBLICATION_CAP,
         'kura-publications', __NAMESPACE__ . '\\publication_page');
-    if ($hook) add_action('load-' . $hook, __NAMESPACE__ . '\\publication_submit');
+    if (!$hook) return;
+    add_action('load-' . $hook, __NAMESPACE__ . '\\publication_submit');
+    add_action('load-' . $hook, __NAMESPACE__ . '\\publication_media');
 });
+
+function publication_media(): void {
+    wp_enqueue_media();
+    wp_add_inline_script('media-editor', <<<'JS'
+jQuery(function ($) {
+    $('.kura-cover-select').on('click', function () {
+        const form = $(this).closest('form');
+        const frame = wp.media({title: 'Choose cover image', multiple: false, library: {type: 'image'}});
+        frame.on('select', function () {
+            const item = frame.state().get('selection').first().toJSON();
+            form.find('.kura-cover-attachment').val(item.id);
+            form.find('.kura-cover-name').text(item.filename);
+            form.find('input[name=cover_source][value=media]').prop('checked', true);
+        });
+        frame.open();
+    });
+});
+JS
+    );
+}
 
 function publication_submit(): void {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') return;
@@ -83,6 +152,12 @@ function publication_submit(): void {
             foreach (PUBLICATION_FIELDS as $field) {
                 $input[$field] = $field === 'description' ? sanitize_textarea_field($post[$field] ?? '') : sanitize_text_field($post[$field] ?? '');
             }
+            $cover = publication_cover($post, $id);
+            if ($cover === null) {
+                wp_safe_redirect(add_query_arg('result', 'invalid_cover', catalogue_url($id)));
+                exit;
+            }
+            $input['cover_url'] = $cover;
             if ($command === 'edit') $input['id'] = $id;
             break;
         case 'scope':
@@ -123,8 +198,9 @@ function publication_form(string $id, string $command, string $label, string $ta
     echo '<input type="hidden" name="command" value="' . esc_attr($command) . '"><input type="hidden" name="target" value="' . esc_attr($target) . '">';
     if (in_array($command, ['edit','create'], true)) {
         foreach (PUBLICATION_FIELDS as $field) {
+            if ($field === 'cover_url') continue;
             $value = $values[$field] ?? ($field === 'language' ? 'af' : '');
-            echo '<p><label>' . esc_html($field === 'cover_url' ? 'Public cover URL (HTTPS)' : ucfirst($field)) . '<br>';
+            echo '<p><label>' . esc_html(ucfirst($field)) . '<br>';
             if ($field === 'description') {
                 echo '<textarea name="description" class="large-text" rows="4">' . esc_textarea($value) . '</textarea>';
             } else {
@@ -133,6 +209,10 @@ function publication_form(string $id, string $command, string $label, string $ta
             }
             echo '</label></p>';
         }
+        echo '<fieldset><legend>Cover source</legend><p><label><input type="radio" name="cover_source" value="manual" checked> Manual public HTTPS URL</label> <input class="regular-text" name="cover_url" value="' . esc_attr($values['cover_url'] ?? '') . '"></p>';
+        echo '<p><label><input type="radio" name="cover_source" value="media"> Media Library image</label> <input type="hidden" name="cover_attachment" class="kura-cover-attachment"><button type="button" class="button kura-cover-select">Choose image</button> <span class="kura-cover-name"></span></p>';
+        if ($id !== '' && current_user_can(MAP_CAP)) echo '<p><label><input type="radio" name="cover_source" value="product"> Adopt a mapped WooCommerce product image</label> <label>Product ID <input type="number" min="1" name="cover_product"></label> <label>Variation ID (0 for simple) <input type="number" min="0" name="cover_variation" value="0"></label></p>';
+        echo '<p>Cover URLs must use the configured approved public HTTPS origin.</p></fieldset>';
     } elseif ($command === 'scope') {
         echo '<label>Permanent scope key <input name="key" required></label> <label>Format <select name="format">';
         foreach (['epub','pdf','mp3'] as $format) echo '<option value="' . esc_attr($format) . '">' . esc_html(strtoupper($format)) . '</option>';
@@ -149,6 +229,7 @@ function publication_page(): void {
     $data = $id ? publication_request('details', ['id' => $id]) : publication_request('list', []);
     $messages = [
         'saved' => 'Changes saved.',
+        'invalid_cover' => 'Cover not saved. Check the approved public origin, image and current product mapping.',
         'blocked' => 'Archive failed. Withdraw active offers and confirm the removals in Kura scopes, then retry.',
         'too_large' => 'Choose a nonempty file up to 128 MiB.',
         'upload_failed' => 'Upload failed. Check the server upload limit. If a version is pending, check it before uploading a new version.',

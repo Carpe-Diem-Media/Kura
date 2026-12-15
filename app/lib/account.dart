@@ -14,6 +14,7 @@ enum Status {
   ready,
   syncing,
   current,
+  accessRemoved,
   offline,
   expired,
   denied,
@@ -348,10 +349,22 @@ class Account extends ChangeNotifier {
         require(generation == _generation);
       });
       if (generation != _generation) return;
+      // Only a committed, verified catalogue can confirm a loss of access.
+      Set<String> scopeIds(Catalogue? catalogue) => {
+        for (final book in catalogue?.books ?? const <Json>[])
+          for (final scope in book['scopes'] as List) scope['id'] as String,
+      };
+      final removed = scopeIds(_catalogue)
+          .difference(scopeIds(next))
+          .isNotEmpty;
       _catalogue = next;
       _lastSeen = seen;
       phase = clockBack ? Phase.locked : Phase.active;
-      status = clockBack ? Status.clock : Status.current;
+      status = clockBack
+          ? Status.clock
+          : removed
+          ? Status.accessRemoved
+          : Status.current;
     } on DatabaseException {
       // The verified response may have removed rights. Never fall back to
       // the old authorization when the replacement could not be committed.

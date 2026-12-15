@@ -323,10 +323,12 @@ void main() {
         api.library = () async => broken;
         await restarted.refresh();
         expect(restarted.books, hasLength(1));
+        expect(restarted.status, Status.offline);
       }
       api.library = () async => response(1);
       await restarted.refresh();
       expect(restarted.books, isEmpty);
+      expect(restarted.status, Status.accessRemoved);
       expect(restarted.authorized, isTrue);
       await model.restore();
       expect(model.books, isEmpty);

@@ -22,6 +22,7 @@ if [[ ${1:-} == woo ]]; then
   docker run --rm -i -e KURA_BRIDGE --network "container:$db" -v "$PWD:/proof:ro" -w /usr/src/wordpress \
     -v "$KURA_WOO_DIR:/usr/src/wordpress/wp-content/plugins/woocommerce:ro" \
     wordpress:7.2-php8.5-apache bash -ec '
+      php /proof/tests/covers.php >&2
       php /proof/tests/woo.php install
       for mode in disabled invalid enabled; do
         php /proof/tests/development.php "$mode"

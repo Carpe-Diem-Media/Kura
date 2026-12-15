@@ -1,3 +1,5 @@
+import 'package:reader_lab/theme.dart';
+
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -45,6 +47,7 @@ void main() {
     downloads.activity[file.key] = 123;
     var af = false;
     Widget app() => MaterialApp(
+      theme: kuraTheme(),
       home: LibraryShell(
         account: account,
         session: session,
@@ -59,12 +62,23 @@ void main() {
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(textContrastGuideline));
     semantics.dispose();
-    expect(find.text('Continue'), findsOneWidget);
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    expect(find.text('Continue reading'), findsOneWidget);
     expect(find.text('Veld'), findsOneWidget);
-    await tester.tap(find.text('Library').last);
+    await tester.tap(find.text('Available offline'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.widgetWithText(ChoiceChip, 'Available offline'),
+          )
+          .selected,
+      isTrue,
+    );
+    await tester.tap(find.text('All'));
     await tester.pumpAndSettle();
     expect(find.text('Veld'), findsOneWidget);
-    await tester.tap(find.text('Downloaded'));
+    await tester.tap(find.text('Available offline'));
     await tester.pump();
     expect(find.text('Veld'), findsOneWidget);
     await tester.tap(find.text('Audiobooks'));
@@ -82,24 +96,47 @@ void main() {
     expect(find.text('Your formats'), findsOneWidget);
     expect(find.text('Read PDF'), findsOneWidget);
     expect(find.text('Listen MP3'), findsNothing);
-    expect(find.text('Download EPUB'), findsNothing);
+    expect(find.text('Make available offline EPUB'), findsNothing);
+    expect(find.textContaining('You still own the book'), findsOneWidget);
+    downloads.jobs[file.key] = Transfer(Stage.downloading, 1);
+    downloads.reconcile();
+    await tester.pump();
+    expect(find.text('Preparing for offline use'), findsOneWidget);
+    expect(find.text('Pause PDF'), findsOneWidget);
+    expect(find.text('Cancel PDF'), findsOneWidget);
+    downloads.jobs[file.key] = Transfer(Stage.failed);
+    downloads.reconcile();
+    await tester.pump();
+    expect(find.text('Try again PDF'), findsOneWidget);
+    expect(find.text('Read PDF'), findsNothing);
+    downloads.jobs[file.key] = Transfer(Stage.paused);
+    downloads.reconcile();
+    await tester.pump();
+    expect(find.text('Resume PDF'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     downloads.jobs[file.key] = Transfer(Stage.locked, 5);
     account.phase = Phase.locked;
-    await tester.tap(find.text('Downloads').last);
+    await tester.tap(find.text('Kura storage').last);
     await tester.pumpAndSettle();
-    expect(find.text('Locked download'), findsOneWidget);
+    expect(find.text('Locked copy'), findsOneWidget);
     expect(find.text('Veld'), findsNothing);
-    expect(find.text('Remove download'), findsOneWidget);
+    expect(find.text('Remove offline copy'), findsOneWidget);
     await tester.runAsync(() async {
       downloads.remove(file.key);
       await downloads.settled;
     });
     await tester.pumpAndSettle();
-    expect(find.text('No downloads yet.'), findsOneWidget);
+    expect(find.text('No offline copies yet.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Profile').last);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Afrikaans'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Afrikaans'), findsOneWidget);
     af = true;
     await tester.pumpWidget(
