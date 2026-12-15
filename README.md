@@ -227,3 +227,25 @@ flutter build apk --profile --no-pub --target-platform android-arm64 \
 ```
 
 The WooCommerce delivery proof checks disabled, invalid and enabled fixture configurations. Unset the development flag and restore the default APK when the exercise ends.
+
+## Historical purchase dry run
+
+KURA-05A compares synthetic order lines with synthetic Kura users and grants.
+Read the [source inventory and exception rules](docs/KURA-TECH-SPEC-v0.3.0.md#101-historical-purchase-inventory-kura-05a)
+before interpreting the report. From the repository root with backend dependencies installed, run
+
+```sh
+cd backend
+MIX_ENV=test mix compile --warnings-as-errors
+elixir -pa '_build/test/lib/*/ebin' -e 'ExUnit.start(); Code.require_file("test/historical_purchases_test.exs"); IO.inspect(Kura.HistoricalPurchasesTest.example())'
+```
+
+This runs the focused tests and prints the fixture report without starting Kura,
+loading runtime credentials or opening a database. The example supplies a complete
+OrderSync inventory with item 30 withheld on fixture order 5. Six lines yield
+two eligible purchases (one represented, one missing), one confirmed refund,
+one non-reader item and two reviews (manual EFT and a persistent hold).
+Pass `:unavailable` if hold evidence is missing. Only `{:complete, []}` asserts
+an empty inventory. Change only synthetic fixtures. There is no import mode.
+KURA-04 acceptance, reviewed source evidence and explicit owner approval remain
+prerequisites for migration and cutover.
