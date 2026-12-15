@@ -388,6 +388,52 @@ KURA-05 includes native activation and external store identity. Run repeatable, 
 5. Verify existing Android application ID/signing and iOS bundle ID/team/listing continuity. If feasible, release as an update; preserve old downloads/progress only if safe and compatible. Otherwise explain reauthentication/re-download and approved migration limitations. Do not reuse insecure legacy encryption keys.
 6. Release with staged rollout, support runbook and a tested rollback plan. Rollback must not lose purchase grants or reintroduce known exposed credentials. Validate app store policies, privacy disclosures and account-deletion handling at submission. No in-app purchasing links in v1.
 
+### 10.1 Historical purchase inventory (KURA-05A)
+
+Source review covers [voelgoed_bookkart at 987054b](https://github.com/Carpe-Diem-Media/voelgoed_bookkart/tree/987054b7f8a960a017dfad84f9e27180133fd409).
+These observations describe the client at that revision. No installed store, customer records or device data were inspected.
+
+| Legacy evidence | What it establishes |
+| --- | --- |
+| `lib/screens/dashboard/dashboard_repository.dart`, `lib/utils/order_status.dart` | The purchased list pages through IQONIC `woocommerce/get-customer-orders?parent=0&…&view=library`, keeps processing/completed orders and flattens their lines. On-hold EFT can clear the cart. Neither cart state nor library visibility proves settlement. |
+| `lib/models/dashboard/book_purchase_model.dart`, `lib/screens/cart/model/order_model.dart` | Orders expose ID, customer_id, status, payment method and transaction fields. Lines expose id, order_id, product_id, variation_id, quantity and totals. Confirm original IDs and registered ownership with the source WooCommerce site. A display number, transaction ID or client payment flag cannot establish ownership. |
+| `book_description_repository.dart`, `paid_book_response.dart`, `download_model.dart`, `button_download_file_component.dart` | IQONIC `woocommerce/get-book-downloads` returns download id, name and file. The client recognizes EPUB, PDF and MP3 filenames. A download list, product flag or available format cannot establish which edition, format or bundle a line bought. |
+| `book_data_model.dart`, `free_book_list_screen.dart`, `database_helper.dart` | The free predicate checks zero price, sale price and regular price. The free screen queries local SQLite `downloaded_book_table` by user. Neither proves a permanent free grant. No authoritative manual grant ledger, historical free policy or reversal feed was established. |
+| Order models and library filter | A refunded status falls outside the purchased list. The client does not establish complete refund history, partial quantities, chargebacks or reversal allocation. Require verified original order and refund records, including line links and payment confirmation. |
+
+The repository does not establish an authoritative historical export, a settlement verifier, complete store identity history or a sold-format ledger. Obtain owner-reviewed source contracts for each store and period, including manual adjustments, refunds and gaps in coverage. Do not build an adapter from client responses.
+
+#### Synthetic comparison
+
+Run the [offline example](../README.md#historical-purchase-dry-run). `Kura.Integrations.HistoricalPurchases.reconcile/3` takes three lists for the same inventory window. The executable example in `backend/test/historical_purchases_test.exs` defines the normalized shapes. These are synthetic assertions supplied by the fixture, never verification of external evidence.
+
+1. Supply one complete snapshot per source site and original WooCommerce order, its registered WordPress user ID and matching account access, status, paid and settled flags, payment classification, line count, lines and complete refund evidence. Only `:verified` models independently verified settlement. Manual EFT and unknown evidence stay unresolved. `Apply.eligible?/2` checks active access, processing/completed status and both flags. `Refunds.classify/2` checks the positive order total and complete refund breakdown, including payment confirmation, currency, amounts and quantities. A full confirmed refund covers the order. Complete returned quantities cover individual lines. Unallocated or partial reversals hold affected outstanding rights for review.
+2. Each original item has a positive ID, product, variation (zero for simple products), quantity and line-specific historical evidence. `{:reviewed, product, variation, scope_ids}` models an approved sale-time decision for this line. Require distinct canonical scope UUIDs and exact offer agreement. Use the immutable sold revision or separately reviewed historical evidence. The current ProductMapping cannot fill a gap. Only an explicit `:non_reader` excludes ordinary merchandise. Quantity never multiplies rights.
+3. Supply synthetic User projections with UUID, source site, WordPress user ID, status and store restriction. Require one unambiguous existing UUID per site/customer and one identity per UUID. Unmatched users need review. A comparison neither verifies a login nor claims a store account. Keep the verified one-time claim and guest support procedure in §4.1.
+4. Supply synthetic Entitlement projections with source kind, site, original order/item IDs, user and scope UUIDs, active/revoked status and operator block. The purchase key corresponds to GrantChange's `order:<id>:item:<id>` plus site, kind and scope. Free and manual grants remain independent. An active purchase elsewhere cannot conceal a missing or refunded line.
+
+The report sorts by site, order and item. `source_lines` counts input lines before grouping. `counts` counts distinct rows by status, including target-only records. `eligible` counts commercially eligible lines with resolved ownership, including those with protected target differences. A bundle counts once. Inspect its sorted scope lists for individual rights. `exceptions` counts reason codes, so one line can contribute several differences.
+
+| Result or reason | Disposition |
+| --- | --- |
+| `represented`, `missing_entitlement` | Exact active scope set or missing scopes. Missing rights are findings only. |
+| `revoked`, `operator_block`, `unexpected_scope`, `unexpected_grant`, `target_only` | Preserve restrictions and investigate extra or unmatched purchase evidence. Never restore or remove grants here. |
+| `refunded`, `active_after_refund`, `ambiguous_refund` | Record confirmed reversals separately. Investigate active grants after a refund and incomplete refund proof. |
+| `guest`, `manual_eft`, `unverified_settlement`, `restricted_account`, `unmatched_identity`, `identity_conflict` | Require verified ownership, account or settlement review. Never join by email or merge UUIDs. |
+| `missing_historical_mapping`, `ambiguous_ownership`, `invalid_line`, `incomplete_order` | Recover the original manifest and approved scope evidence. |
+| `duplicate_source`, `contradictory_source` | Repeated order or item records count once per key and cannot qualify. Resolve the conflict at source and rerun. |
+
+A row reports the first blocking source decision, then all scope differences if comparison is possible. Resolve exceptions and rerun until every difference is explained. No report authorizes a grant.
+
+#### Reader and release continuity
+
+- `bookmark_repository.dart` reads IQONIC wishlist products. Android FolioReader's `BookmarkTable.java` stores book ID and read locator. `HighLightTable.java` stores book/page IDs, range, content, note and UUID. These local tables do not establish account ownership, iOS parity or an export contract.
+- `epub_reader_locator_service.dart` saves a locator under `LastPage_<bookId>`. PDF saves a page under `PAGE_NUMBER + bookId` and restores using the download ID. Confirm those keys agree on device. The audio player streams position and supports seeking. Durable MP3 resume was not established. Preserve existing local data in place pending owner decisions on consent, account isolation, edition/version matching, locator compatibility and fallback. Do not copy private annotations or promise cross-device sync.
+- Keep the NNT v0.3 navigation and reference-index JSON assets paired with the exact approved EPUB. `bible_navigation_service.dart` loads by manifest and `bible_reader_coordinator.dart` opens selected hrefs and resumes a locator on cancellation. Verify book, chapter, verse and return navigation against the approved edition before reuse.
+- Android `android/app/build.gradle` declares `co.za.voelgoed.media`. iOS Runner in `ios/Runner.xcodeproj/project.pbxproj` declares `com.iqonic.booksto`. Verify shipped listings, signing control, team and update compatibility independently. The owner must decide update versus reinstall and any re-download or progress loss. Never import passwords, tokens, legacy keys or payment credentials.
+
+Actual migration and cutover require KURA-04 acceptance, KURA-14 security disposition, approved source and rights mappings, verified file versions, exception resolution, overlapping change reconciliation, tested rollback and explicit owner authorization.
+
 ## 11. Test and acceptance matrix
 
 | ID | Scenario | Required result |
