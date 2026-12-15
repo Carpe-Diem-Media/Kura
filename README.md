@@ -129,6 +129,16 @@ Only a separately approved development installation needs the plugin in `wordpre
 
 On the signed-in WooCommerce account dashboard, confirm the intended Kura email. Copy the one-time claim to the app within 90 seconds and verify that mailbox. Kura keeps the original reader UUID and its grants. A matching contact email alone gives no access. If two accounts already exist, stop for review. A consumed claim cannot be retried. Store restrictions block new claims and purchases, while Kura alone controls reader sessions. See [KURA-05](docs/KURA-TECH-SPEC-v0.3.0.md#10-migration-and-release) for dry runs and reconciliation.
 
+## Choose delivery in WooCommerce
+
+For a protected title, upload the files through **WooCommerce → Kura publications** and publish the verified formats. Never attach protected files to a WooCommerce product or upload them to the WordPress Media Library.
+
+1. With product edit access and `kura_manage_mappings`, open **Product data → General** for a simple product or expand the exact variation. Select **Virtual**, clear **Downloadable** and enable **Deliver through Kura**. Use a separate offer if the product already has download files.
+2. Save and publish the offer. Open **Manage Kura scopes**, select the publication and included formats, enter a reason and replace the complete bundle. Check the checkout revision and format list when you reopen the product. Repeat for each variation, including existing mapped offers that need delivery enabled.
+3. To stop sales, withdraw the bundle in **Kura scopes** and confirm the revision. Missing, unconfirmed first approvals and withdrawn offers cannot be purchased. Keep these offers reserved for Kura.
+
+Leave **Deliver through Kura** off for ordinary downloads, physical goods and other virtual products. Configure their files, shipping and fulfillment in WooCommerce as usual. Customers can buy all three alongside Kura titles in one order.
+
 ## KURA-03B offer mapping proof
 
 Use the [WooCommerce 11.3.1 release](https://downloads.wordpress.org/plugin/woocommerce.11.3.1.zip) outside the checkout. The tested ZIP has SHA-256 `1502600c738840f7f9ebfa2f11e1aaff087221a5fc5a2006c51be2d874ae2a09`. Extract it and point the harness at the directory containing `woocommerce.php`.
@@ -149,7 +159,7 @@ Run `mix check` through the TEST wrapper above, then use the same extracted WooC
 KURA_WOO_DIR=/absolute/path/to/woocommerce devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/delivery.exs'
 ```
 
-The isolated HPOS fixture runs the 03B checks, persists an order notification and executes its Action Scheduler action. A private pipe carries the signed body into Phoenix, the receipt back to WordPress and the signed canonical read into WordPress REST. The test drains Oban manually and measures elapsed time from the synthetic order completion to reading both grants and audit records in the PostgreSQL sandbox. It excludes scheduler wait, real HTTP, payment processing and device refresh. The same test then disables the fixture store account and confirms that a synthetic HPOS refund revokes both bundle grants. No gateway runs.
+The isolated HPOS fixture runs the 03B checks, persists an order notification and executes its Action Scheduler action. A private pipe carries the signed body into Phoenix, the receipt back to WordPress and the signed canonical read into WordPress REST. The test drains Oban manually and measures elapsed time from the synthetic order completion to reading both grants and audit records in the PostgreSQL sandbox. It excludes scheduler wait, real HTTP, payment processing and device refresh. The mixed order also checks native account and processing email links for the ordinary file and retains physical fulfillment. After disabling the fixture account, the test refunds the Kura line, verifies both grants are revoked and the ordinary download remains available, then refunds the balance. No gateway runs.
 
 The isolated WooCommerce fixture exercises the Kura integration page with the `kura_manage_integration` capability and a separate random operator key. Load an order ID to inspect exhausted deliveries and the last 20 backend receipts. Reconcile requests a fresh read. Replay requires a terminal receipt ID and creates a linked receipt. Owner correction moves all grants on the order to the verified WordPress owner. For Restore, enter the original WooCommerce order item ID. After verification, Kura restores revoked grants and clears blocks only on that line. If the line was withheld before delivery, Kura queues a fresh receipt and rechecks eligibility before granting access. Record a reason for each change. Check the order and receipt history before repeating an unconfirmed action.
 

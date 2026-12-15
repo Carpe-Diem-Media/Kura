@@ -87,6 +87,10 @@ $a = wp_generate_uuid4();
 $b = wp_generate_uuid4();
 $bundle = [$a, $b];
 sort($bundle);
+$simple->update_meta_data(DELIVERY, 'yes');
+$simple->save();
+check(!$simple->is_purchasable() && sold_offer($id, 0)['state'] === 'review', 'missing Kura mapping');
+check(publish_offer($id, 0, 0, []) && !$simple->is_purchasable(), 'unconfirmed mapping');
 check(publish_offer($id, 0, 1, $bundle), 'approve bundle');
 $remote = 0;
 add_filter('pre_http_request', static function ($response, $args, $url) use (&$remote) {
@@ -96,7 +100,19 @@ add_filter('pre_http_request', static function ($response, $args, $url) use (&$r
     }
     return $response;
 }, 10, 3);
+$download = product(\WC_Product_Simple::class);
+$file = new \WC_Product_Download();
+$file->set_id(wp_generate_uuid4());
+$file->set_name('Ordinary fixture');
+$path = wp_upload_dir()['basedir'] . '/ordinary.txt';
+check(file_put_contents($path, 'Synthetic ordinary download') !== false, 'create ordinary fixture');
+$file->set_file($path);
+$download->set_downloadable(true);
+$download->set_downloads([$file]);
+$download->save();
 WC()->cart->add_to_cart($id, 2);
+WC()->cart->add_to_cart($download->get_id());
+WC()->cart->add_to_cart($physical->get_id());
 WC()->cart->calculate_totals();
 $order_id = WC()->checkout()->create_order(['payment_method' => '']);
 check(!is_wp_error($order_id), 'classic creation');
@@ -121,6 +137,9 @@ WC()->cart->empty_cart();
 WC()->cart->add_to_cart($pid, 1, $vid);
 $controller->update_order_from_cart($draft);
 check(first_item($draft->get_id())->get_variation_id() === $vid, 'updated draft');
+$child->update_meta_data(DELIVERY, 'yes');
+$child->save();
+check(!$child->is_purchasable(), 'missing exact variation mapping');
 check(publish_offer($pid, 0, 1, [$a]) && sold_offer($pid, $vid)['state'] === 'review', 'no parent fallback');
 check(publish_offer($pid, $vid, 1, [$b]), 'approve variation');
 do_action('woocommerce_store_api_checkout_update_order_meta', $draft);
@@ -129,7 +148,7 @@ do_action('woocommerce_store_api_checkout_order_processed', $draft);
 check(publish_offer($pid, $vid, 2, []), 'withdraw');
 do_action('woocommerce_store_api_checkout_order_processed', wc_get_order($draft->get_id()));
 check(purchase_snapshot(first_item($draft->get_id()))['scope_ids'] === [$b], 'Blocks retry');
-check(sold_offer($pid, $vid)['state'] === 'review', 'withdrawn review');
+check(!$child->is_purchasable() && sold_offer($pid, $vid)['state'] === 'review', 'withdrawn review');
 check(sold_offer($physical->get_id(), 0)['state'] === 'non_reader', 'ordinary physical');
 $manual = wc_create_order();
 $manual->add_product($simple);
@@ -149,15 +168,16 @@ check(purchase_snapshot(first_item($submitted->get_id()))['state'] === 'review'
 $unknown = product(\WC_Product_Simple::class);
 WC()->cart->empty_cart();
 WC()->cart->add_to_cart($unknown->get_id());
+WC()->cart->add_to_cart($download->get_id());
 WC()->cart->add_to_cart($physical->get_id());
 WC()->cart->calculate_totals();
 $mixed = WC()->checkout()->create_order(['payment_method' => '']);
-check(!is_wp_error($mixed), 'missing mappings do not block checkout');
+check(!is_wp_error($mixed), 'ordinary checkout');
 $states = [];
 foreach (wc_get_order($mixed)->get_items() as $line) {
     $states[$line->get_product_id()] = purchase_snapshot($line)['state'];
 }
-check($states[$unknown->get_id()] === 'review' && $states[$physical->get_id()] === 'non_reader', 'mixed checkout');
+check($states[$unknown->get_id()] === 'non_reader' && $states[$download->get_id()] === 'non_reader' && $states[$physical->get_id()] === 'non_reader', 'mixed checkout');
 check(!$remote, 'checkout made no Kura request');
 echo "WooCommerce capture passed.\n";
 
@@ -214,16 +234,38 @@ $html = ob_get_clean();
 check(!$pending && !str_contains($html, 'Withdrawal pending') && !str_contains($html, 'Publish approved revision again'),
     'successful confirmation clears pending notice');
 check(purchase_snapshot(first_item($retry)) === $sold, 'historical bundle survives confirmed removal');
+require __DIR__ . '/delivery.php';
 echo "WooCommerce administration recovery passed.\n";
 
 update_user_meta(1, '_kura_fixture_revision', 1);
 update_user_meta(1, '_kura_fixture_access', 'active');
 $paid = wc_get_order($retry);
 $paid->set_customer_id(1);
+$paid->set_billing_email('fixture@example.invalid');
+update_option('woocommerce_downloads_grant_access_after_payment', 'yes');
 $paid->set_date_paid(time());
 $paid->update_meta_data('_kura_fixture_settlement', 'verified');
 $paid->set_status('processing');
 $paid->save();
+$paid = wc_get_order($retry);
+check(count($paid->get_items()) === 3 && $paid->needs_processing(), 'mixed physical fulfillment');
+$permissions = \WC_Data_Store::load('customer-download')->get_downloads(['order_id' => $retry]);
+check(count($permissions) === 1 && reset($permissions)->get_product_id() === $download->get_id(), 'only ordinary permission');
+$downloads = wc_get_customer_available_downloads(1);
+check(array_column($downloads, 'product_id') === [$download->get_id()], 'only ordinary account download');
+check(array_column($paid->get_downloadable_items(), 'product_id') === [$download->get_id()], 'only ordinary order link');
+ob_start();
+WC()->customer = new \WC_Customer(1);
+woocommerce_account_downloads();
+$account = ob_get_clean();
+$email = WC()->mailer()->get_emails()['WC_Email_Customer_Processing_Order'];
+$email->object = $paid;
+$body = $email->get_content_html();
+foreach (['account' => $account, 'email' => $body] as $kind => $output) {
+    check(str_contains($output, 'download_file=' . $download->get_id() . '&')
+        && !str_contains($output, 'download_file=' . $id . '&'), $kind . ' shows only the ordinary link');
+}
+echo "Mixed fulfillment, account and processing email passed.\n";
 remove_all_filters('pre_http_request');
 $event_id = queue_event('order.changed', $retry);
 check(is_string($event_id), 'event persisted');
@@ -305,13 +347,34 @@ $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
 fixture_change_account(1, 'disabled');
 if ($bridge) {
     bridge_delivery($before, $request, 'account.changed');
+    // Refund only the Kura line before refunding the remaining order balance.
+    $original_line = first_item($retry);
+    $partial = new \WC_Order_Refund();
+    $partial->set_parent_id($retry);
+    $partial->set_currency($paid->get_currency());
+    $partial->set_amount($original_line->get_total());
+    $partial->set_refunded_payment(true);
+    $returned = new \WC_Order_Item_Product($original_line);
+    $returned->set_id(0);
+    $returned->add_meta_data('_refunded_item_id', $original_line->get_id(), true);
+    $returned->set_quantity(-$original_line->get_quantity());
+    $returned->set_total(-$original_line->get_total());
+    $partial->add_item($returned);
+    $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+    $partial->save();
+    do_action('woocommerce_order_refunded', $retry, $partial->get_id());
+    bridge_delivery($before, $request, 'order.changed');
+    check(array_column(wc_get_customer_available_downloads(1), 'product_id') === [$download->get_id()],
+        'Kura line refund preserves ordinary download');
+    $paid = wc_get_order($retry);
+    $balance = $paid->get_remaining_refund_amount();
     // Create only a synthetic HPOS refund. No gateway request is made.
     check((float) $paid->get_total() > 0, 'synthetic order has positive total');
     $refund = new \WC_Order_Refund();
     $refund->set_parent_id($retry);
     $refund->set_currency($paid->get_currency());
-    $refund->set_amount($paid->get_total());
-    $refund->set_total(wc_format_refund_total($paid->get_total()));
+    $refund->set_amount($balance);
+    $refund->set_total(wc_format_refund_total($balance));
     $refund->set_refunded_payment(true);
     $refund->save();
     $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());

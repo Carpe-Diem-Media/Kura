@@ -136,6 +136,10 @@ Use platform text scaling, contrast, meaningful screen-reader labels, sufficient
 
 ## 5. Ownership and content policy
 
+For a protected publication, enable **Deliver through Kura** on a virtual simple product or exact variation. Leave WooCommerce downloads off and attach no files. Publish files privately through **Kura publications** and approve the included formats in **Kura scopes** before sale. Never put protected files in the WordPress Media Library.
+
+Ordinary downloads keep their WooCommerce account and email links. Physical goods keep their shipping requirements. Other virtual products follow their usual fulfillment rules. These products need no Kura setup and grant no reader access, even in a mixed order.
+
 A publication may have several files or separately sold formats. The app shows only formats covered by an active entitlement. A purchase of an EPUB must not silently grant a separately sold MP3. A bundle grants precisely the scope defined when sold. Multiple valid grants for the same content collapse into one visible library entry without losing their individual purchase records.
 
 Archiving a publication hides it from new distribution/assignment by default but must not automatically remove already purchased content. Replacement files and corrected editions must not silently break existing access or resume positions. Whether existing buyers receive a revised edition is an editorial decision recorded at release.

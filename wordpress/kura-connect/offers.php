@@ -133,6 +133,12 @@ function mapping_page(): void {
         if ($revision === false || $revision < 0 || !valid_scopes($ids) || !isset($_POST['complete'])) {
             wp_die('Incomplete selection. Reload the offer.');
         }
+        $item = wc_get_product($variation ?: $product);
+        $ready = kura_enabled($item) && compatible_delivery($item);
+        if (isset($_POST['replace']) && $ids && !$ready) {
+            echo '<p role="alert">Enable delivery in the product editor. ' . esc_html(DELIVERY_ERROR) . '</p>';
+            return;
+        }
         if (isset($_POST['replace'])) {
             if (local_offer($product, $variation) === null && !publish_offer($product, $variation, 0, [])) {
                 wp_die('Cannot prepare the checkout projection.');
@@ -147,7 +153,7 @@ function mapping_page(): void {
                 $approved = null;
             }
         }
-        if (!$approved || !publish_offer($product, $variation, $approved['revision'], $approved['scope_ids'])) {
+        if (!$approved || ($approved['scope_ids'] && !$ready) || !publish_offer($product, $variation, $approved['revision'], $approved['scope_ids'])) {
             echo '<p role="alert">Publication unconfirmed. Reload and compare revisions before retrying.</p>';
         } elseif (!empty($approved['withdrawal_pending'])) {
             // publish_offer verified the complete local row, including an empty withdrawal.

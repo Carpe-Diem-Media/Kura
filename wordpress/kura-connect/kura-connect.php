@@ -9,6 +9,7 @@ namespace Kura\Connect;
 
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/offers.php';
+require_once __DIR__ . '/delivery.php';
 require_once __DIR__ . '/purchases.php';
 require_once __DIR__ . '/refunds.php';
 require_once __DIR__ . '/events.php';
