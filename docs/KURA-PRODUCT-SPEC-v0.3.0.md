@@ -78,7 +78,7 @@ A proposed feature outside scope requires a concrete customer or operational nee
 
 ### 3.1 Purchase to reading
 
-1. Customer completes checkout on the existing website.
+1. The customer signs in to WooCommerce and completes checkout on the existing website.
 2. WooCommerce confirms an eligible paid order item; queued delivery to Kura records a durable receipt, then Kura applies the exact purchased scope. Receipt acceptance is not proof that access has been granted.
 3. The app updates its cached library on launch, foreground refresh or manual refresh.
 4. Customer selects an owned format and downloads it over an authorized connection.
@@ -87,7 +87,13 @@ A proposed feature outside scope requires a concrete customer or operational nee
 
 No browser return URL, customer-provided order number or order confirmation page alone may grant access.
 
-### 3.2 Existing customers and guest orders
+A protected title in any format requires an authenticated customer for the entire order, including mixed carts and payment retries. Permit PayFast, Paystack and merchant-approved Payflex digital purchases. Reject guest checkout, manual EFT and equivalent transfers. A bank payment confirmed automatically by an approved provider follows the same verification rules as other provider payments. Ordinary purchases keep their existing checkout options.
+
+Deliver only after merchant-side confirmation of the exact order, transaction, positive amount and currency. Payflex approval must cover digital delivery. Consumer instalment completion and merchant payout are separate from approval. Free orders, chargebacks and uncertain reversals require review. Kura does not collect or refund money.
+
+### 3.2 Existing customers and historical guest orders
+
+Refer historical guest and manual EFT orders to migration review. Preserve the original payment and purchase evidence.
 
 Existing purchasers activate a native Kura login and explicitly confirm their signed-in store account to claim eligible historical purchases. No new password or purchase is required. Guest orders must be attached through the store's approved verified ownership process or an audited support procedure. A matching email address alone does not establish purchase ownership. Never silently bulk-link historical orders by email.
 
