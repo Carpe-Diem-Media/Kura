@@ -74,6 +74,9 @@ void main() {
       await tester.ensureVisible(find.text('Vanlyn beskikbaar'));
       await tester.tap(find.text('Vanlyn beskikbaar'));
       await tester.pumpAndSettle();
+      expect(find.text('Luisterboeke'), findsOneWidget);
+      expect(find.text('Alles'), findsOneWidget);
+      expect(find.text('Soek volgens titel of skrywer'), findsOneWidget);
       expect(find.text('Veld'), findsOneWidget);
       expect(find.textContaining('PDF · Vanlyn beskikbaar'), findsOneWidget);
       expect(find.textContaining('MP3 · Vanlyn beskikbaar'), findsOneWidget);
@@ -172,6 +175,7 @@ void main() {
     downloads.jobs[file.key] = Transfer(Stage.failed);
     downloads.reconcile();
     await tester.pump();
+    expect(find.textContaining('Preparation failed'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
     expect(find.text('Read'), findsNothing);
     downloads.jobs[file.key] = Transfer(Stage.paused);
@@ -184,7 +188,8 @@ void main() {
     account.phase = Phase.locked;
     await tester.tap(find.text('Kura storage').last);
     await tester.pumpAndSettle();
-    expect(find.text('Locked copy'), findsOneWidget);
+    expect(find.textContaining('Access unavailable'), findsOneWidget);
+    expect(find.text('Copy not currently accessible'), findsOneWidget);
     expect(find.text('Veld'), findsNothing);
     expect(find.text('Remove offline copy'), findsOneWidget);
     await tester.runAsync(() async {

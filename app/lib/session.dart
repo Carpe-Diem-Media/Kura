@@ -68,7 +68,11 @@ class ReaderSession {
         await positions.save(file.key, value);
       } catch (_) {
         if (valid()) {
-          report(af ? 'Kan nie plek stoor nie.' : 'Could not save position.');
+          report(
+            af
+                ? 'Kon nie jou lees- of luisterplek stoor nie.'
+                : 'Could not save your reading or listening position.',
+          );
         }
       }
     }
@@ -125,7 +129,9 @@ class ReaderSession {
       } catch (_) {
         if (valid()) {
           report(
-            af ? 'Kan nie aktiwiteit stoor nie.' : 'Could not save activity.',
+            af
+                ? 'Kon nie jou onlangse aktiwiteit stoor nie.'
+                : 'Could not save your recent activity.',
           );
         }
       }
@@ -138,8 +144,8 @@ class ReaderSession {
       if (generation == account.generation) {
         report(
           af
-              ? 'Kan nie oopmaak nie. Probeer weer.'
-              : 'Could not open. Try again.',
+              ? 'Kon nie die lêer oopmaak nie. Probeer asseblief weer.'
+              : 'Could not open this file. Please try again.',
         );
       }
     } finally {

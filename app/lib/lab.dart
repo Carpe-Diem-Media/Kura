@@ -295,7 +295,9 @@ class _ReadingState extends State<Reading> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            widget.af ? 'Plek nie beskikbaar nie.' : 'Location unavailable.',
+            widget.af
+                ? 'Hierdie leesplek is nie beskikbaar nie.'
+                : 'This reading location is unavailable.',
           ),
         ),
       );
@@ -327,7 +329,7 @@ class _ReadingState extends State<Reading> {
         if (navigation.contents.isNotEmpty ||
             (navigation.pdf && navigation.pageCount > 0))
           IconButton(
-            tooltip: widget.af ? 'Inhoud' : 'Contents',
+            tooltip: widget.af ? 'Inhoudsopgawe' : 'Contents',
             onPressed: contents,
             icon: const Icon(Icons.toc),
           ),
@@ -356,7 +358,7 @@ class _ReadingState extends State<Reading> {
           ? Center(
               child: Text(
                 widget.af
-                    ? 'Kan nie die boek oopmaak nie. Gaan terug en probeer weer.'
+                    ? 'Kon nie die boek oopmaak nie. Gaan terug en probeer weer.'
                     : 'Could not open this book. Go back and try again.',
               ),
             )
@@ -378,7 +380,7 @@ class _ReadingState extends State<Reading> {
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           IconButton(
-            tooltip: widget.af ? 'Vorige' : 'Previous',
+            tooltip: widget.af ? 'Vorige bladsy' : 'Previous page',
             onPressed: reader.goBackward,
             icon: const Icon(Icons.arrow_back),
           ),
@@ -391,7 +393,7 @@ class _ReadingState extends State<Reading> {
           else if (current?.locations?.totalProgression != null)
             Text('${(current!.locations!.totalProgression! * 100).round()}%'),
           IconButton(
-            tooltip: widget.af ? 'Volgende' : 'Next',
+            tooltip: widget.af ? 'Volgende bladsy' : 'Next page',
             onPressed: reader.goForward,
             icon: const Icon(Icons.arrow_forward),
           ),
@@ -497,11 +499,15 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
                     '${position.toString().split('.').first} / ${player.duration.toString().split('.').first}',
                   ),
                   Slider(
-                    semanticFormatterCallback: (value) =>
-                        Duration(milliseconds: value.round())
-                            .toString()
-                            .split('.')
-                            .first,
+                    semanticFormatterCallback: (value) {
+                      final time = Duration(milliseconds: value.round())
+                          .toString()
+                          .split('.')
+                          .first;
+                      return widget.af
+                          ? 'Speelposisie: $time'
+                          : 'Playback position: $time';
+                    },
                     max: total.toDouble(),
                     value: position.inMilliseconds.clamp(0, total).toDouble(),
                     onChanged: (value) =>
@@ -519,8 +525,8 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
               builder: (_, snapshot) => IconButton.filled(
                 iconSize: 48,
                 tooltip: player.playing
-                    ? (widget.af ? 'Pouse' : 'Pause')
-                    : (widget.af ? 'Speel' : 'Play'),
+                    ? (widget.af ? 'Pouseer' : 'Pause')
+                    : (widget.af ? 'Speel af' : 'Play'),
                 onPressed: player.playing ? player.pause : player.play,
                 icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
               ),
@@ -533,7 +539,12 @@ class _ListeningState extends State<Listening> with WidgetsBindingObserver {
             children: [
               for (final speed in [1.0, 1.25, 1.5, 2.0])
                 ChoiceChip(
-                  label: Text('$speed×'),
+                  label: Text(
+                    '$speed×',
+                    semanticsLabel: widget.af
+                        ? 'Speelspoed: ${speed.toString().replaceAll(".", ",")} keer'
+                        : 'Playback speed: $speed times',
+                  ),
                   selected: player.speed == speed,
                   onSelected: (_) async {
                     await player.setSpeed(speed);

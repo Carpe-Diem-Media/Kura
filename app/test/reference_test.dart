@@ -112,6 +112,10 @@ void main() {
       }
 
       await tap(find.text('Open'));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration!.hintText,
+        'John 3:16',
+      );
       await tester.enterText(find.byType(TextField), 'Joh 3:14');
       await tap(find.byTooltip('Go to'));
       expect(find.text('Reference not found in this edition.'), findsOneWidget);
