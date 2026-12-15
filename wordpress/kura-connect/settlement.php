@@ -102,6 +102,15 @@ function payflex_settled($order): ?bool {
         && ($data['currency'] ?? 'ZAR') === 'ZAR' && cents($data['amount'] ?? '') === cents($order->get_total('edit'));
 }
 
+// A completed PayFast order skips the ITN completion hook on retry. Without a
+// valid receipt, reconciliation can still report refunds but cannot prove payment.
+function verified_payfast_receipt($order): bool {
+    $gateway = sandbox_gateway('payfast');
+    if (!$gateway) return false;
+    $merchant = (string) $gateway->get_option('merchant_id');
+    return $merchant !== '' && hash_equals(payfast_receipt($order, $merchant), (string) $order->get_meta(PAYFAST_RECEIPT));
+}
+
 // Called only by the signed canonical read, never by checkout or an order-save hook.
 function settled_order($order): ?bool {
     if (!fixture_enabled() || !$order->get_customer_id() || !$order->is_paid()
@@ -109,10 +118,8 @@ function settled_order($order): ?bool {
     $method = $order->get_payment_method();
     if ($method === '') return fixture_settled($order);
     if ($method === 'payflex') return payflex_settled($order);
-    if (!in_array($method, ['payfast', 'paystack'], true)) return false;
-    $gateway = sandbox_gateway($method);
-    if (!$gateway) return false;
-    if ($method === 'paystack') return paystack_settled($order, (string) $gateway->test_secret_key);
-    $merchant = (string) $gateway->get_option('merchant_id');
-    return $merchant !== '' && hash_equals(payfast_receipt($order, $merchant), (string) $order->get_meta(PAYFAST_RECEIPT));
+    if ($method === 'payfast') return verified_payfast_receipt($order);
+    if ($method !== 'paystack') return false;
+    $gateway = sandbox_gateway('paystack');
+    return $gateway ? paystack_settled($order, (string) $gateway->test_secret_key) : false;
 }

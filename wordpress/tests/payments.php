@@ -67,11 +67,72 @@ wc_clear_notices();
 do_action('woocommerce_before_pay_action', wc_get_order($mixed));
 check(!wc_notice_count('error'), 'ordinary pay remains available');
 
+$interruptedId = WC()->checkout()->create_order(['payment_method' => 'payfast']);
 $fast = new FixtureGateway('payfast', ['testmode'=>'yes', 'merchant_id'=>'synthetic']);
 $stack = new FixtureGateway('paystack', ['testmode'=>'yes']);
 $stack->test_secret_key = 'sk_test_' . bin2hex(random_bytes(16));
 $flex = new FixtureGateway('payflex', ['testmode'=>'develop', 'client_id'=>'fixture']);
 array_push(WC()->payment_gateways()->payment_gateways, $fast, $stack, $flex);
+// PayFast 1.7.6 and 1.7.11 skip an already completed order. Model a stop
+// after WooCommerce saves payment, before the verified ITN hook ever runs.
+function interrupted_payfast_order(int $id): void {
+    global $wpdb;
+    $order = wc_get_order($id);
+    $order->set_customer_id(1);
+    $order->set_currency('ZAR');
+    $order->set_payment_method('payfast');
+    $order->update_meta_data('payfast_amount_fee', '1.00');
+    $order->update_meta_data('payfast_amount_net', '19.00');
+    $order->save();
+    $completed = static fn () => 'completed';
+    add_filter('woocommerce_payment_complete_order_status', $completed);
+    $order->payment_complete('902');
+    remove_filter('woocommerce_payment_complete_order_status', $completed);
+    $order = wc_get_order($id);
+    check($order->has_status('completed') && $order->get_transaction_id() === '902'
+        && !$order->meta_exists(PAYFAST_RECEIPT), 'completed before PayFast receipt');
+
+    $count = static fn () => (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+    $before = $count();
+    notify_order($id);
+    notify_order($id);
+    check($count() === $before, 'duplicate completed order notification is stable');
+    $raw = $wpdb->get_var($wpdb->prepare('SELECT body FROM ' . event_table() .
+        " WHERE JSON_EXTRACT(body, '$.wp_order_id')=%d LIMIT 1", $id));
+    check((bool) $raw, 'interrupted order queued');
+    $request = new \WP_REST_Request('POST', '/kura/v1/snapshot');
+    $request->set_body($raw);
+    $time = (string) time();
+    $request->set_header('x-kura-time', $time);
+    $request->set_header('x-kura-signature', hash_hmac('sha256', 'snapshot.' . $time . '.' . $raw, KURA_SNAPSHOT_KEY));
+    $snapshot = rest_do_request($request)->get_data();
+    check($snapshot['paid'] && $snapshot['settled'] === false && rest_do_request($request)->get_data() === $snapshot,
+        'signed retries cannot reconstruct PayFast settlement');
+
+    remove_all_filters('pre_http_request');
+    add_filter('pre_http_request', static fn () => new \WP_Error('offline'));
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_GET = ['order' => $id];
+    ob_start();
+    integration_page();
+    $html = ob_get_clean();
+    check(str_contains($html, 'PayFast settlement requires review'), 'operator sees missing receipt even when status is offline');
+
+    $refund = new \WC_Order_Refund();
+    $refund->set_parent_id($id);
+    $refund->set_currency('ZAR');
+    $refund->set_amount($order->get_total());
+    $refund->set_total(wc_format_refund_total($order->get_total()));
+    $refund->set_refunded_payment(true);
+    $refund->save();
+    $order->update_status('refunded');
+    $after = rest_do_request($request)->get_data();
+    check(!$after['settled'] && $after['status'] === 'refunded' && $after['refunds']['count'] === 1
+        && $after['refunds']['items'][0]['refunded_payment'] && $after['lines'] === $snapshot['lines'],
+        'missing PayFast receipt preserves confirmed refund and original lines');
+}
+interrupted_payfast_order($interruptedId);
+
 $payment->set_payment_method('payfast');
 $payment->set_currency('ZAR');
 $payment->set_transaction_id('901');

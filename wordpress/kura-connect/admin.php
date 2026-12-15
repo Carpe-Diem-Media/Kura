@@ -62,6 +62,13 @@ function integration_page(): void {
             echo '<p role="alert">Request failed or its result is unknown. Reload status before retrying.</p>';
         } else echo '<p>Request accepted. Reload status to check processing.</p>';
     }
+    $sale = wc_get_order($order);
+    if ($sale instanceof \WC_Order && $sale->get_payment_method() === 'payfast'
+        && $sale->has_status('completed') && eligible_order($sale) && !verified_payfast_receipt($sale)) {
+        echo '<p role="alert">PayFast settlement requires review. No valid Kura receipt is available. '
+            . 'Replaying this order cannot recover payment evidence. Check the merchant record before any access decision. '
+            . 'Do not ask the customer to pay again.</p>';
+    }
     global $wpdb;
     $table = event_table();
     $failures = $wpdb->get_results($wpdb->prepare(

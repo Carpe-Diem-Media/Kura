@@ -145,6 +145,8 @@ Sign in to WooCommerce before buying any Kura publication. For a mixed cart the 
 
 The plugin checks classic checkout, Blocks and payment of existing orders on the server. A paid status, note, redirect or transaction ID alone cannot release content. Free orders, disputed payments and historical guest or EFT purchases require review. Kura never initiates a charge or refund.
 
+**PayFast activation is deferred.** In versions 1.7.6 and 1.7.11 a payment can reach Completed before Kura saves its receipt. If **WooCommerce → Kura integration** reports that PayFast settlement requires review, check the merchant record and escalate the missing evidence. Do not request a second payment or issue access from order notes. Reconciliation still processes confirmed refunds. Activation requires independently verified recovery for interrupted payments.
+
 The [technical gateway inventory](docs/KURA-TECH-SPEC-v0.3.0.md#52-payment-and-refund-rules) lists the reviewed plugin versions, evidence and activation limits. The WooCommerce command below runs synthetic gateway contracts with external requests blocked. It neither installs the gateways nor performs a sandbox payment. Keep provider routing and credentials disabled until separately authorized.
 
 ## KURA-03B offer mapping proof
