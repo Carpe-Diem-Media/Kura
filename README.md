@@ -104,7 +104,7 @@ The approved baseline requires OS-protected app-private storage, secure credenti
 
 ## Native reader sign-in
 
-The locked AshAuthentication 5.0.0-rc.22 OTP strategy runs with Ash 3.41.0 and AshPostgres 2.16.0. Flutter sends the email and six-digit code to Kura over trusted HTTPS. Codes expire in five minutes, allow five attempts and stop working on resend. One address can receive three sends per 15-minute window. The stored reader bearer lasts 14 days. Recovery signs out all other sessions. Changing email requires the live session and a code at each address. Losing mailbox access requires support review.
+The locked AshAuthentication 5.0.0-rc.22 OTP strategy runs with Ash 3.42.1 and AshPostgres 2.16.0. Flutter sends the email and six-digit code to Kura over trusted HTTPS. Codes expire in five minutes, allow five attempts and stop working on resend. One address can receive three sends per 15-minute window. The stored reader bearer lasts 14 days. Recovery signs out all other sessions. Changing email requires the live session and a code at each address. Losing mailbox access requires support review.
 
 TEST sends only to the calling test process. For synthetic DEV testing, start the server with the command below and subscribe in that private IEx session before requesting a code. Use the normalized synthetic address for each mailbox. The development sender only delivers locally to subscribers. No HTTP inbox, real email provider or WordPress site is needed. Never log or share codes or tokens.
 
