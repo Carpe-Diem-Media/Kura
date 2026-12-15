@@ -6,8 +6,11 @@ import 'nnt_index.dart';
 sealed class ContentLocator {}
 
 final class ReadingTarget extends ContentLocator {
-  ReadingTarget(this.locator);
-  final Locator locator;
+  ReadingTarget(Locator locator) : this._deferred(() => locator);
+  ReadingTarget._deferred(this._resolve);
+
+  final Locator Function() _resolve;
+  late final Locator locator = _resolve();
 }
 
 final class AudioTarget extends ContentLocator {
@@ -131,6 +134,15 @@ class PublicationNavigation {
     for (final item in publication.readingOrder)
       item.href.split('#').first: item,
   };
+  // In a flat, typed spine every exact match resolves. For richer manifests
+  // let Readium check alternate and child links before offering a destination.
+  late final _flatSpine = publication.readingOrder.every(
+    (item) =>
+        item.type != null &&
+        !item.href.contains('#') &&
+        item.alternates.isEmpty &&
+        item.children.isEmpty,
+  );
   final _anchors = <String, ReadingTarget>{};
   bool get supportsLookup =>
       references.isNotEmpty && references.first.aliases.isNotEmpty;
@@ -223,9 +235,18 @@ class PublicationNavigation {
     }
     final uri = Uri.tryParse(parts.first);
     if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
-    final locator = publication.locatorFromLink(link);
-    if (locator == null) return null;
-    final target = ReadingTarget(locator);
+    // Readium scans the spine for each locator. Resolve only the chosen link
+    // instead of scanning thousands of times before the first reader frame.
+    final ReadingTarget target;
+    if (_flatSpine) {
+      target = ReadingTarget._deferred(
+        () => publication.locatorFromLink(link)!,
+      );
+    } else {
+      final locator = publication.locatorFromLink(link);
+      if (locator == null) return null;
+      target = ReadingTarget(locator);
+    }
     if (parts.length == 2) _anchors[link.href] = target;
     return target;
   }
