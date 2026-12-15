@@ -385,6 +385,139 @@ defmodule Kura.LibraryTest do
   import Phoenix.ConnTest
   import Plug.Conn, only: [put_req_header: 3, get_resp_header: 2]
   @endpoint KuraWeb.Endpoint
+  defp staff(command, input, extra \\ %{}, setting \\ :entitlement_key) do
+    body =
+      Jason.encode!(
+        Map.merge(
+          %{
+            site: "fixture",
+            staff_id: 17,
+            time: System.system_time(:second),
+            command: command,
+            input: input,
+            reason: "Support case 42"
+          },
+          extra
+        )
+      )
+
+    mac =
+      :crypto.mac(:hmac, :sha256, Application.fetch_env!(:kura, setting), body)
+      |> Base.encode16(case: :lower)
+
+    build_conn()
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("x-kura-entitlement", mac)
+    |> post("/v1/staff/entitlements", body)
+  end
+
+  test "staff lookup requires a bound login or exact site reader", ctx do
+    login =
+      Ash.create!(Kura.Accounts.Login, %{email: "reader@example.invalid"},
+        action: :reserve,
+        authorize?: false
+      )
+
+    foreign =
+      Ash.create!(User, %{},
+        action: :register_verified,
+        authorize?: false,
+        actor: %{source_site: "other", wp_user_id: 87}
+      )
+
+    store = user(88)
+
+    Ash.update!(store, %{email: "contact@example.invalid"},
+      action: :sync_profile,
+      authorize?: false
+    )
+
+    for value <- [
+          foreign.id,
+          to_string(login.email),
+          "contact@example.invalid",
+          "invalid",
+          Ecto.UUID.generate()
+        ] do
+      assert json_response(staff("lookup", %{identity: value}), 409)["error"] == "not_found"
+    end
+
+    assert %{"store_id" => 88, "email" => nil} =
+             json_response(staff("lookup", %{identity: store.id}), 200)
+
+    Ash.update!(login, %{user_id: store.id}, action: :bind, authorize?: false)
+
+    assert %{"store_id" => 88, "email" => "reader@example.invalid"} =
+             json_response(staff("lookup", %{identity: "READER@example.invalid"}), 200)
+
+    input = %{reader: store.id, target: ctx.scope.id, operation: Ecto.UUID.generate()}
+
+    for key <- [:publication_key, :event_key, :mapping_key] do
+      assert staff("grant", input, %{}, key).status == 401
+    end
+
+    for extra <- [%{site: "other"}, %{staff_id: 0}, %{time: 1}] do
+      assert staff("grant", input, extra).status == 401
+    end
+
+    assert post(reader(store), "/v1/staff/entitlements", %{}).status == 401
+    assert staff("grant", input).status == 409
+    publish(ctx)
+    assert staff("grant", input, %{reason: " "}).status == 409
+    assert staff("grant", %{input | reader: foreign.id}).status == 409
+    assert staff("grant", input).status == 200
+
+    assert %{"email" => "reader@example.invalid", "grants" => [%{"source_kind" => "manual"}]} =
+             json_response(staff("lookup", %{identity: store.id}), 200)
+  end
+
+  test "staff grant retry, independent access and final download denial", ctx do
+    %{current: file} = publish(ctx)
+    native = Ash.create!(User, %{}, action: :activate, authorize?: false)
+
+    login =
+      Ash.create!(Kura.Accounts.Login, %{email: "native@example.invalid"},
+        action: :reserve,
+        authorize?: false
+      )
+
+    Ash.update!(login, %{user_id: native.id}, action: :bind, authorize?: false)
+    lookup = fn -> json_response(staff("lookup", %{identity: "native@example.invalid"}), 200) end
+    assert %{"store_id" => nil, "scopes" => [%{"title" => "Fixture"}]} = lookup.()
+    input = %{reader: native.id, target: ctx.scope.id, operation: Ecto.UUID.generate()}
+    assert %{"id" => first} = json_response(staff("grant", input), 200)
+    assert %{"id" => ^first} = json_response(staff("grant", input), 200)
+    assert [%{actor_ref: "wp:17", reason: "Support case 42", entitlement_id: ^first}] = audit()
+
+    %{"id" => second} =
+      json_response(staff("grant", %{input | operation: Ecto.UUID.generate()}), 200)
+
+    revoke = %{input | target: first, operation: Ecto.UUID.generate()}
+    assert staff("revoke", %{revoke | reader: user(22).id}).status == 409
+    assert staff("revoke", revoke, %{reason: ""}).status == 409
+    assert staff("revoke", revoke).status == 200
+    assert staff("restore", revoke).status == 409
+
+    assert %{
+             "grants" => [
+               _,
+               %{
+                 "id" => ^first,
+                 "effective" => true,
+                 "operator_block" => true,
+                 "history" => [%{"kind" => "revoke"}, _]
+               }
+             ]
+           } = lookup.()
+
+    assert {:ok, _} = Kura.Library.authorize_download(file.id, actor: native)
+
+    assert staff("revoke", %{revoke | target: second, operation: Ecto.UUID.generate()}).status ==
+             200
+
+    assert Enum.all?(lookup.()["grants"], &(&1["effective"] == false))
+    assert {:error, :denied} = Reader.download(native, file.id)
+  end
 
   defp reader(user) do
     {:ok, token, _} =

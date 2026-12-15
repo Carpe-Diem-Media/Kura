@@ -41,6 +41,20 @@ defmodule Kura.Accounts.Login do
   actions do
     defaults [:read]
 
+    read :staff_login do
+      argument :email, :ci_string, sensitive?: true
+      argument :reader, :uuid
+
+      filter expr(
+               not is_nil(user_id) and
+                 (is_nil(user.source_site) or user.source_site == ^actor(:source_site)) and
+                 (user_id == ^arg(:reader) or email == ^arg(:email))
+             )
+
+      prepare build(select: [:user_id, :email])
+      get? true
+    end
+
     create :reserve do
       accept [:email]
       upsert? true
@@ -66,6 +80,10 @@ defmodule Kura.Accounts.Login do
   end
 
   policies do
+    policy action(:staff_login) do
+      authorize_if {Kura.Library.Actor, kinds: [:operator]}
+    end
+
     policy action([:get_by_email, :request_otp, :sign_in_with_otp]) do
       authorize_if AshAuthentication.Checks.AshAuthenticationInteraction
     end

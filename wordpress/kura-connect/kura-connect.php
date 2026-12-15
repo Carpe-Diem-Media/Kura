@@ -14,6 +14,7 @@ require_once __DIR__ . '/refunds.php';
 require_once __DIR__ . '/events.php';
 require_once __DIR__ . '/admin.php';
 require_once __DIR__ . '/publications.php';
+require_once __DIR__ . '/entitlements.php';
 
 add_action('before_woocommerce_init', static function () {
     if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {
