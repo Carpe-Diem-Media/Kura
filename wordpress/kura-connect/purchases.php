@@ -32,13 +32,16 @@ function line_identity($item): array {
 
 function sold_offer(int $product, int $variation): array {
     $offer = local_offer($product, $variation);
-    if ($offer && $offer['revision'] > 0 && $offer['scope_ids'] && exact_offer($product, $variation)) {
-        return ['state' => 'reader'] + $offer;
+    if (exact_offer($product, $variation)) {
+        $item = wc_get_product($variation ?: $product);
+        if ($offer === null && !kura_enabled($item)) {
+            return ['state' => 'non_reader', 'revision' => null, 'scope_ids' => []];
+        }
+        if (approved_delivery($item, $offer)) {
+            return ['state' => 'reader'] + $offer;
+        }
     }
-    $item = wc_get_product($variation ?: $product);
-    $physical = $offer === null && $item && exact_offer($product, $variation)
-        && !$item->is_virtual() && !$item->is_downloadable();
-    return ['state' => $physical ? 'non_reader' : 'review', 'revision' => $offer['revision'] ?? null, 'scope_ids' => []];
+    return ['state' => 'review', 'revision' => $offer['revision'] ?? null, 'scope_ids' => []];
 }
 
 function capture($order): void {

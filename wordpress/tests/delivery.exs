@@ -101,6 +101,8 @@ defmodule Kura.DeliveryProof do
     assert [%{status: :revoked}, %{status: :revoked}] =
              Ash.read!(Kura.Library.Entitlement, authorize?: false)
 
+    # The subsequent full refund must not revoke either grant twice.
+    deliver(port)
     assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) == 4
 
     assert_receive {^port, {:exit_status, 0}}, 20_000
