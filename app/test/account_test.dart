@@ -492,7 +492,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(MaterialApp(home: OtpPage(model, false)));
-    expect(find.text('Store claim (optional)'), findsOneWidget);
+    expect(find.text('Link code (optional)'), findsOneWidget);
     expect(find.text('Sign out other sessions'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'reader@example.com');
     tester.testTextInput.hide();

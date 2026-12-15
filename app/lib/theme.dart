@@ -1,34 +1,41 @@
 import 'package:material_ui/material_ui.dart';
 
-const ink = Color(0xff252e36);
-const violet = Color(0xff60209b);
-const pink = Color(0xffed2268);
-const gold = Color(0xffffae19);
-const turquoise = Color(0xff0eabb2);
+const ink = Color(0xff29343d);
+const slate = Color(0xff3b5266);
+const paper = Color(0xfff5f3ef);
+const sand = Color(0xffe8dfd1);
+const bronze = Color(0xff805729);
 
 ThemeData kuraTheme() {
-  final scheme = ColorScheme.fromSeed(seedColor: violet).copyWith(
-    primary: violet,
-    secondary: const Color(0xffa91550),
-    tertiary: const Color(0xff00696e),
+  final scheme = ColorScheme.fromSeed(seedColor: slate).copyWith(
+    primary: slate,
+    secondary: bronze,
     onSurface: ink,
     surface: Colors.white,
-    secondaryContainer: Color.alphaBlend(
-      pink.withValues(alpha: 0.12),
-      Colors.white,
-    ),
+    secondaryContainer: const Color(0xffe1e8ec),
+    onSecondaryContainer: ink,
   );
   final base = ThemeData(colorScheme: scheme);
   return base.copyWith(
-    scaffoldBackgroundColor: const Color(0xfffcf9fc),
+    scaffoldBackgroundColor: paper,
     appBarTheme: const AppBarTheme(
-      backgroundColor: Color(0xfffcf9fc),
+      backgroundColor: paper,
       centerTitle: false,
       titleSpacing: 20,
     ),
     navigationBarTheme: const NavigationBarThemeData(
       backgroundColor: Colors.white,
       height: 72,
+    ),
+    listTileTheme: const ListTileThemeData(
+      iconColor: slate,
+      minLeadingWidth: 24,
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(64, 48),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
     ),
     textTheme: base.textTheme.copyWith(
       headlineMedium: base.textTheme.headlineMedium!.copyWith(

@@ -112,93 +112,80 @@ class _LibraryShellState extends State<LibraryShell> {
     ),
   );
 
+  Widget panel(Widget child) => Material(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(16),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
   Widget resume(Json book, PublicationFile file) {
     final audio = file.format == 'mp3';
-    final color = audio ? ink : violet;
-    final accent = audio ? turquoise : gold;
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Material(
-        color: color,
-        borderRadius: BorderRadius.circular(22),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () =>
-              widget.session.open(context, file, book['title'], widget.af),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                cover(book, width: 88),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        audio
-                            ? t('Continue listening', 'Luister verder')
-                            : t('Continue reading', 'Lees verder'),
-                        style: TextStyle(
-                          color: audio
-                              ? const Color(0xff83eeeb)
-                              : const Color(0xffffd58a),
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
+      padding: const EdgeInsets.only(top: 14),
+      child: panel(
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              cover(book, width: 88),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      audio
+                          ? t('Continue listening', 'Luister verder')
+                          : t('Continue reading', 'Lees verder'),
+                      style: Theme.of(context).textTheme.labelLarge
+                          ?.copyWith(color: bronze),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      book['title'],
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    if (book['author'] != null) Text(book['author']),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: () => widget.session.open(
+                        context,
+                        file,
                         book['title'],
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 21,
-                          fontWeight: FontWeight.bold,
-                        ),
+                        widget.af,
                       ),
-                      if (book['author'] != null)
-                        Text(
-                          book['author'],
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 17,
-                            backgroundColor: accent,
-                            child: Icon(
-                              audio ? Icons.play_arrow : Icons.menu_book,
-                              size: 20,
-                              color: ink,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              file.format.toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
+                      icon: Icon(
+                        audio
+                            ? Icons.play_arrow_rounded
+                            : Icons.menu_book_outlined,
+                        size: 19,
                       ),
-                    ],
-                  ),
+                      label: Text(
+                        audio ? t('Listen', 'Luister') : t('Read', 'Lees'),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
+  Stage? stageFor(Json scope) => scope['file'] == null
+      ? null
+      : downloads
+            .jobs[PublicationFile(widget.account.enrollment!, scope).key]
+            ?.stage;
+
+  bool availableOffline(Json book) =>
+      (book['scopes'] as List).any((scope) => stageFor(scope) == Stage.ready);
+
   Widget home() {
-    final offline = downloads.files
-        .where((file) => downloads.jobs[file.key]?.stage == Stage.ready)
-        .length;
+    final offline = widget.account.books.where(availableOffline).length;
     final recent =
         editions
             .where((e) => downloads.activity.containsKey(e.file.key))
@@ -243,8 +230,8 @@ class _LibraryShellState extends State<LibraryShell> {
           Text(
             widget.account.books.isEmpty
                 ? t(
-                    'Refresh your library in Profile or check your store claim.',
-                    'Werk jou biblioteek in Profiel by of kontroleer jou winkeleis.',
+                    'Refresh your library in Profile or link your existing Voelgoed purchases when you sign in.',
+                    'Werk jou biblioteek onder Profiel by of koppel jou vorige Voelgoed-aankope wanneer jy aanmeld.',
                   )
                 : t(
                     'Open a book to pick up here next time.',
@@ -262,12 +249,15 @@ class _LibraryShellState extends State<LibraryShell> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
-          tileColor: const Color(0xffdef6f4),
+          tileColor: const Color(0xffe3ebe7),
           leading: const Icon(Icons.offline_pin_outlined, color: ink),
           title: Text(t('Available offline', 'Vanlyn beskikbaar')),
-          trailing: Text(
-            '$offline  ›',
-            style: Theme.of(context).textTheme.titleLarge,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$offline', style: Theme.of(context).textTheme.titleLarge),
+              const Icon(Icons.chevron_right),
+            ],
           ),
           onTap: () => openLibrary(3),
         ),
@@ -293,14 +283,73 @@ class _LibraryShellState extends State<LibraryShell> {
     Stage.removed => t('Removing', 'Word verwyder'),
   };
 
-  String formatLabel(Json scope) {
+  Widget bookRow(Json book) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: panel(
+      InkWell(
+        onTap: () => showDetails(book),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              cover(book, width: 62),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      book['title'],
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                    if (book['author'] != null) Text(book['author']),
+                    const SizedBox(height: 6),
+                    for (final scope in book['scopes'] as List)
+                      formatStatus(scope),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: slate),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget formatStatus(Json scope) {
+    final stage = stageFor(scope);
     final format = scope['format'].toString().toUpperCase();
-    if (scope['file'] == null) return format;
-    final key = PublicationFile(widget.account.enrollment!, scope).key;
-    final stage = downloads.jobs[key]?.stage;
-    return stage == null || stage == Stage.removed
-        ? format
-        : '$format · ${stageLabel(stage)}';
+    final ready = stage == Stage.ready;
+    final color = ready
+        ? const Color(0xff326252)
+        : stage == Stage.failed
+        ? Theme.of(context).colorScheme.error
+        : slate;
+    return Row(
+      children: [
+        Icon(
+          ready
+              ? Icons.offline_pin_outlined
+              : scope['format'] == 'mp3'
+              ? Icons.headphones_outlined
+              : Icons.menu_book_outlined,
+          size: 16,
+          color: color,
+        ),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            stage == null || stage == Stage.removed
+                ? format
+                : '$format · ${stageLabel(stage)}',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: color, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget library() {
@@ -310,14 +359,7 @@ class _LibraryShellState extends State<LibraryShell> {
       final matchesFilter = switch (filter) {
         1 => scopes.any((s) => s['format'] == 'epub' || s['format'] == 'pdf'),
         2 => scopes.any((s) => s['format'] == 'mp3'),
-        3 => scopes.any(
-          (s) =>
-              s['file'] != null &&
-              downloads
-                      .jobs[PublicationFile(widget.account.enrollment!, s).key]
-                      ?.stage ==
-                  Stage.ready,
-        ),
+        3 => availableOffline(book),
         _ => true,
       };
       return search.contains(query.toLowerCase()) && matchesFilter;
@@ -336,26 +378,46 @@ class _LibraryShellState extends State<LibraryShell> {
         decoration: InputDecoration(
           labelText: t('Search title or author', 'Soek titel of outeur'),
           prefixIcon: const Icon(Icons.search),
-          border: const OutlineInputBorder(),
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderSide: BorderSide.none,
+            borderRadius: BorderRadius.circular(14),
+          ),
         ),
         onChanged: (value) => setState(() => query = value),
       ),
       const SizedBox(height: 12),
-      Wrap(
-        spacing: 8,
-        children: [
-          for (final (i, label) in [
-            t('All', 'Almal'),
-            t('E-books', 'E-boeke'),
-            t('Audiobooks', 'Oudioboeke'),
-            t('Available offline', 'Vanlyn beskikbaar'),
-          ].indexed)
-            ChoiceChip(
-              label: Text(label),
-              selected: filter == i,
-              onSelected: (_) => setState(() => filter = i),
-            ),
-        ],
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final (i, label) in [
+              t('All', 'Almal'),
+              t('E-books', 'E-boeke'),
+              t('Audiobooks', 'Oudioboeke'),
+              t('Offline', 'Vanlyn'),
+            ].indexed)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(label),
+                  showCheckmark: false,
+                  selected: filter == i,
+                  selectedColor: slate,
+                  backgroundColor: Colors.white,
+                  labelStyle: TextStyle(
+                    color: filter == i ? Colors.white : ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  side: BorderSide.none,
+                  shape: const StadiumBorder(),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  onSelected: (_) => setState(() => filter = i),
+                ),
+              ),
+          ],
+        ),
       ),
       const SizedBox(height: 16),
       if (books.isEmpty &&
@@ -374,20 +436,7 @@ class _LibraryShellState extends State<LibraryShell> {
               ? t('No books found.', 'Geen boeke gevind nie.')
               : controls.message,
         ),
-      for (final book in books)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: cover(book, width: 38),
-          title: Text(book['title']),
-          subtitle: Text(
-            [
-              if (book['author'] != null) book['author'],
-              (book['scopes'] as List).map((s) => formatLabel(s)).join(', '),
-            ].join(' · '),
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => showDetails(book),
-        ),
+      for (final book in books) bookRow(book),
     ]);
   }
 
@@ -402,7 +451,7 @@ class _LibraryShellState extends State<LibraryShell> {
         fallback: Container(
           width: width,
           height: height,
-          color: const Color(0xffffe4ee),
+          color: const Color(0xffede8df),
           alignment: Alignment.center,
           child: SvgPicture.asset(
             'assets/brand/kura-symbol.svg',
@@ -439,20 +488,56 @@ class _LibraryShellState extends State<LibraryShell> {
                 return ListView(
                   padding: const EdgeInsets.all(24),
                   children: [
-                    Center(child: cover(book, width: 132)),
-                    const SizedBox(height: 16),
-                    heading(book['title']),
-                    if (book['author'] != null) Text(book['author']),
-                    if (book['description'] != null) ...[
-                      const SizedBox(height: 16),
-                      Text(book['description']),
-                    ],
-                    const SizedBox(height: 24),
-                    Text(
-                      t('Your formats', 'Jou formate'),
-                      style: Theme.of(context).textTheme.titleLarge,
+                    Stack(
+                      alignment: Alignment.bottomCenter,
+                      children: [
+                        Container(
+                          width: 254,
+                          height: 127,
+                          decoration: const BoxDecoration(
+                            color: sand,
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(127),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Color(0x3429343d),
+                                  blurRadius: 16,
+                                  offset: Offset(0, 7),
+                                ),
+                              ],
+                            ),
+                            child: cover(book, width: 148),
+                          ),
+                        ),
+                      ],
                     ),
-                    removalNote(),
+                    const SizedBox(height: 18),
+                    Center(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          book['title'],
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                      ),
+                    ),
+                    if (book['author'] != null)
+                      Center(
+                        child: Text(
+                          book['author'],
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(color: bronze),
+                        ),
+                      ),
+                    section(t('Your formats', 'Jou formate')),
                     for (final scope in book['scopes'] as List)
                       if (scope['file'] == null)
                         ListTile(
@@ -468,15 +553,40 @@ class _LibraryShellState extends State<LibraryShell> {
                               widget.account.enrollment!,
                               scope,
                             );
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(file.format.toUpperCase()),
-                                actions(context, file, book['title']),
-                              ],
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: panel(
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    16,
+                                    16,
+                                    4,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      formatStatus(scope),
+                                      const SizedBox(height: 12),
+                                      actions(context, file, book['title']),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             );
                           },
                         ),
+                    if (availableOffline(book)) removalNote(),
+                    if (book['description'] != null &&
+                        book['description'].toString().trim().isNotEmpty) ...[
+                      section(t('About this book', 'Oor die boek')),
+                      Text(
+                        book['description'],
+                        style: Theme.of(context).textTheme.bodyLarge
+                            ?.copyWith(height: 1.5),
+                      ),
+                    ],
                   ],
                 );
               },
@@ -499,31 +609,28 @@ class _LibraryShellState extends State<LibraryShell> {
   );
 
   Widget storageLink() {
-    final pending = downloads.ownedKeys
-        .where(
-          (key) => ![
-            Stage.ready,
-            Stage.removed,
-          ].contains(downloads.jobs[key]?.stage),
-        )
-        .length;
+    var preparing = 0;
+    var attention = 0;
+    for (final key in downloads.ownedKeys) {
+      switch (downloads.jobs[key]!.stage) {
+        case Stage.downloading || Stage.queued || Stage.verifying:
+          preparing++;
+        case Stage.failed || Stage.paused || Stage.locked:
+          attention++;
+        case Stage.ready || Stage.removed:
+          break;
+      }
+    }
+    final summary = [
+      if (preparing > 0) t('Preparing · $preparing', 'Besig · $preparing'),
+      if (attention > 0)
+        t('Needs attention · $attention', 'Kort aandag · $attention'),
+    ];
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: SvgPicture.asset(
-        'assets/brand/kura-app-badge.svg',
-        width: 32,
-        height: 32,
-        excludeFromSemantics: true,
-      ),
+      leading: const Icon(Icons.storage_outlined),
       title: Text(t('Kura storage', 'Kura-berging')),
-      subtitle: pending == 0
-          ? null
-          : Text(
-              t(
-                '$pending unfinished or locked',
-                '$pending onvoltooid of gesluit',
-              ),
-            ),
+      subtitle: summary.isEmpty ? null : Text(summary.join('   ')),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -639,52 +746,93 @@ class _LibraryShellState extends State<LibraryShell> {
   Widget profile() => page([
     heading(t('Profile', 'Profiel')),
     section(t('My account', 'My rekening')),
-    if (widget.account.account != null)
-      ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        leading: const Icon(Icons.person_outline),
-        title: const Text('Kura ID'),
-        children: [SelectableText(widget.account.account!)],
-      ),
-    controls,
-    const SizedBox(height: 12),
-    Text(
-      t(
-        'Use the email code at sign-in to recover access or claim store purchases.',
-        'Gebruik die e-poskode by aanmelding om toegang te herstel of winkelaankope op te eis.',
+    panel(
+      Column(
+        children: [
+          if (widget.account.account != null)
+            ExpansionTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Kura ID'),
+              children: [SelectableText(widget.account.account!)],
+            ),
+          controls,
+          ExpansionTile(
+            leading: const Icon(Icons.link),
+            title: Text(
+              t('Link Voelgoed purchases', 'Koppel Voelgoed-aankope'),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              Text(
+                t(
+                  'When signing in, enter the code from your Voelgoed account to link previous purchases. Use your email code to recover access.',
+                  'Voer die kode uit jou Voelgoed-rekening in wanneer jy aanmeld om jou vorige aankope te koppel. Gebruik jou e-poskode om weer toegang te kry.',
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     ),
     section(t('Preferences', 'Voorkeure')),
-    storageLink(),
-    Text(t('Language', 'Taal'), style: Theme.of(context).textTheme.titleMedium),
-    RadioGroup<bool>(
-      groupValue: widget.af,
-      onChanged: (value) {
-        if (value != null) widget.setLanguage(value);
-      },
-      child: Column(
+    panel(
+      Column(
         children: [
-          const RadioListTile<bool>(value: false, title: Text('English')),
-          const RadioListTile<bool>(value: true, title: Text('Afrikaans')),
+          ExpansionTile(
+            leading: const Icon(Icons.language),
+            title: Text(t('Language', 'Taal')),
+            subtitle: Text(widget.af ? 'Afrikaans' : 'English'),
+            children: [
+              RadioGroup<bool>(
+                groupValue: widget.af,
+                onChanged: (value) {
+                  if (value != null) widget.setLanguage(value);
+                },
+                child: const Column(
+                  children: [
+                    RadioListTile<bool>(value: false, title: Text('English')),
+                    RadioListTile<bool>(value: true, title: Text('Afrikaans')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: storageLink(),
+          ),
         ],
       ),
     ),
     section(t('Voelgoed and support', 'Voelgoed en ondersteuning')),
-    Text(
-      t(
-        'Signing out clears offline copies and reading or listening positions from this device.',
-        'Afmelding verwyder vanlyn kopieë en lees- of luisterposisies van hierdie toestel.',
+    panel(
+      Column(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.support_agent),
+            title: Text(t('Contact support', 'Kontak ondersteuning')),
+            subtitle: const SelectableText(
+              'navrae@voelgoed.co.za\n016 982 3617',
+            ),
+          ),
+          ExpansionTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: Text(t('Privacy', 'Privaatheid')),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              Text(
+                t(
+                  'Signing out clears offline copies and reading or listening positions from this device. Contact Voelgoed for privacy enquiries.',
+                  'Afmelding verwyder vanlyn kopieë en lees- of luisterposisies van hierdie toestel. Kontak Voelgoed vir privaatheidsnavrae.',
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     ),
-    const SizedBox(height: 12),
-    Text(
-      t(
-        'Contact Voelgoed for support or privacy enquiries.',
-        'Kontak Voelgoed vir hulp of privaatheidsnavrae.',
-      ),
-    ),
-    const SelectableText('navrae@voelgoed.co.za\n016 982 3617'),
   ]);
+
   Widget actions(
     BuildContext context,
     PublicationFile file,
@@ -694,62 +842,72 @@ class _LibraryShellState extends State<LibraryShell> {
     final job = downloads.jobs[file.key];
     final stage = job?.stage;
     final audio = file.format == 'mp3';
-    final format = file.format.toUpperCase();
-    Widget button(String label, VoidCallback? callback) =>
-        TextButton(onPressed: callback, child: Text('$label $format'));
-    return Wrap(
-      spacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (!inStorage &&
-            stage != null &&
-            stage != Stage.failed &&
-            stage != Stage.verifying &&
-            stage != Stage.locked)
-          Text(stageLabel(stage)),
-        if (stage == Stage.ready)
-          button(
-            audio ? t('Listen', 'Luister') : t('Read', 'Lees'),
-            () => widget.session.open(context, file, title, widget.af),
-          )
-        else if (stage == Stage.queued || stage == Stage.downloading) ...[
-          Text('${job!.bytes * 100 ~/ file.size}%'),
-          button(t('Pause', 'Pouse'), () => downloads.pause(file.key)),
-        ] else if (stage == Stage.verifying)
-          Text(t('Verifying…', 'Word nagegaan…'))
-        else if (stage == Stage.locked)
-          Text(t('Locked', 'Gesluit'))
-        else if (stage != Stage.removed) ...[
-          if (!inStorage && stage == Stage.failed)
-            Text(
-              t(
-                'Could not prepare offline copy.',
-                'Kon nie vanlyn kopie voorberei nie.',
-              ),
-            ),
-          button(
-            job == null
-                ? t('Make available offline', 'Maak vanlyn beskikbaar')
-                : stage == Stage.paused
-                ? t('Resume', 'Hervat')
-                : t('Try again', 'Probeer weer'),
-            widget.account.onlineSession ? () => downloads.start(file) : null,
-          ),
-        ],
-        if (job != null)
-          button(
-            [
-                  Stage.queued,
-                  Stage.downloading,
-                  Stage.paused,
-                  Stage.failed,
-                ].contains(stage)
-                ? t('Cancel', 'Kanselleer')
-                : t('Remove offline copy', 'Verwyder vanlyn kopie'),
-            () => downloads.remove(file.key),
-          ),
-      ],
+    final openLabel = audio ? t('Listen', 'Luister') : t('Read', 'Lees');
+    Widget button(String label, VoidCallback? callback) => TextButton(
+      onPressed: callback,
+      child: Text(
+        label,
+        semanticsLabel: '$label · $title · ${file.format.toUpperCase()}',
+      ),
     );
+    final children = <Widget>[
+      if (stage == Stage.ready)
+        FilledButton.icon(
+          onPressed: () => widget.session.open(context, file, title, widget.af),
+          icon: Icon(audio ? Icons.play_arrow : Icons.menu_book_outlined),
+          label: Text(
+            openLabel,
+            semanticsLabel:
+                '$openLabel · $title · ${file.format.toUpperCase()}',
+          ),
+        )
+      else if (stage == Stage.queued || stage == Stage.downloading) ...[
+        Text('${job!.bytes * 100 ~/ file.size}%'),
+        button(t('Pause', 'Pouse'), () => downloads.pause(file.key)),
+      ] else if (![
+        Stage.locked,
+        Stage.verifying,
+        Stage.removed,
+      ].contains(stage)) ...[
+        if (!inStorage && stage == Stage.failed)
+          Text(
+            t(
+              'Could not prepare offline copy.',
+              'Kon nie vanlyn kopie voorberei nie.',
+            ),
+          ),
+        button(
+          job == null
+              ? t('Make available offline', 'Maak vanlyn beskikbaar')
+              : stage == Stage.paused
+              ? t('Resume', 'Hervat')
+              : t('Try again', 'Probeer weer'),
+          widget.account.onlineSession ? () => downloads.start(file) : null,
+        ),
+      ],
+      if (job != null)
+        button(
+          [
+                Stage.queued,
+                Stage.downloading,
+                Stage.paused,
+                Stage.failed,
+              ].contains(stage)
+              ? t('Cancel', 'Kanselleer')
+              : t('Remove offline copy', 'Verwyder vanlyn kopie'),
+          () => downloads.remove(file.key),
+        ),
+    ];
+    return inStorage
+        ? Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: children,
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          );
   }
 }
 
@@ -837,11 +995,28 @@ class AccountControls extends StatelessWidget {
     listenable: model,
     builder: (context, _) {
       final signingIn = model.phase == Phase.signingIn;
+      final syncStatus =
+          model.onlineSession &&
+          !signingIn &&
+          (model.status == Status.current || model.status == Status.syncing);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(liveRegion: true, child: Text(message)),
-          const SizedBox(height: 20),
+          if (!syncStatus && message.isNotEmpty)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: slate),
+                ),
+              ),
+            ),
           if (model.status == Status.cleanupRequired)
             FilledButton(
               onPressed: model.logout,
@@ -854,35 +1029,35 @@ class AccountControls extends StatelessWidget {
               onPressed: model.cancel,
               child: Text(t('Cancel', 'Kanselleer')),
             )
-          else
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              children: [
-                if (!model.onlineSession)
-                  FilledButton(
-                    onPressed: () => _openOtp(context),
-                    child: Text(t('Sign in', 'Meld aan')),
-                  )
-                else
-                  FilledButton(
-                    onPressed: model.status == Status.syncing
-                        ? null
-                        : model.refresh,
-                    child: Text(t('Refresh', 'Werk by')),
-                  ),
-                if (model.onlineSession)
-                  OutlinedButton(
-                    onPressed: () => _openOtp(context, change: true),
-                    child: Text(t('Change email', 'Verander e-pos')),
-                  ),
-                if (model.account != null)
-                  OutlinedButton(
-                    onPressed: model.logout,
-                    child: Text(t('Sign out', 'Meld af')),
-                  ),
-              ],
-            ),
+          else ...[
+            if (!model.onlineSession)
+              ListTile(
+                leading: const Icon(Icons.login),
+                title: Text(t('Sign in', 'Meld aan')),
+                onTap: () => _openOtp(context),
+              )
+            else ...[
+              ListTile(
+                leading: const Icon(Icons.sync),
+                title: Text(t('Refresh library', 'Werk biblioteek by')),
+                subtitle: syncStatus
+                    ? Semantics(liveRegion: true, child: Text(message))
+                    : null,
+                onTap: model.status == Status.syncing ? null : model.refresh,
+              ),
+              ListTile(
+                leading: const Icon(Icons.alternate_email),
+                title: Text(t('Change email', 'Verander e-pos')),
+                onTap: () => _openOtp(context, change: true),
+              ),
+            ],
+            if (model.account != null)
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: Text(t('Sign out', 'Meld af')),
+                onTap: model.logout,
+              ),
+          ],
         ],
       );
     },
@@ -968,7 +1143,7 @@ class _OtpPageState extends State<OtpPage> {
                 Text(
                   t(
                     'Already bought books? Get a one-time code from your store account for this email. Paste it here within 90 seconds.',
-                    'Het jy reeds boeke gekoop? Kry ’n eenmalige kode vir dié e-posadres in jou winkelrekening. Plak dit binne 90 sekondes hier.',
+                    'Koppel jou vorige Voelgoed-aankope. Kry ’n eenmalige kode vir dié e-posadres in jou Voelgoed-rekening. Plak dit binne 90 sekondes hier.',
                   ),
                 ),
                 TextField(
@@ -978,8 +1153,8 @@ class _OtpPageState extends State<OtpPage> {
                   enabled: !model.authBusy,
                   decoration: InputDecoration(
                     labelText: t(
-                      'Store claim (optional)',
-                      'Winkelkode (opsioneel)',
+                      'Link code (optional)',
+                      'Koppelkode (opsioneel)',
                     ),
                   ),
                   onChanged: (_) => setState(() {}),
