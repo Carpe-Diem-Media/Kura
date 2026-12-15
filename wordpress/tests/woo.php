@@ -512,3 +512,4 @@ check(get_option('kura_order_marker_' . $retry) !== $previous && canonical_snaps
 echo "WooCommerce order reconciliation passed.\n";
 require __DIR__ . '/publications.php';
 require __DIR__ . '/entitlements.php';
+require __DIR__ . '/payments.php';

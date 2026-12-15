@@ -111,7 +111,8 @@ function notify_order(int $id): void {
     $order = wc_get_order($id);
     if (!$order) return;
     if (!eligible_order($order) && get_option('kura_order_marker_' . $id, false) === false) return;
-    if ($order->get_customer_id() && $order->is_paid() && fixture_settled($order)) {
+    $synthetic = $order->get_payment_method() === '' && fixture_settled($order);
+    if ($order->get_customer_id() && $order->is_paid() && $synthetic) {
         remember_reader($order->get_customer_id());
     }
     $lines = [];
@@ -121,7 +122,9 @@ function notify_order(int $id): void {
     }
     $refunds = refund_evidence($order);
     if ($refunds === null) return;
-    $marker = hash('sha256', serialize([fixture_settled($order), $order->get_status(), $order->get_customer_id(), $order->get_date_paid()?->getTimestamp(), $refunds, $lines]));
+    $marker = hash('sha256', serialize([$synthetic, $order->get_payment_method(), $order->get_transaction_id(),
+        $order->get_meta(PAYFAST_RECEIPT), $order->get_meta('_paystack_txn_ref'), $order->get_meta('_payflex_order_id'),
+        $order->get_status(), $order->get_customer_id(), $order->get_date_paid()?->getTimestamp(), $refunds, $lines]));
     $key = 'kura_order_marker_' . $id;
     if (get_option($key) !== $marker && queue_event('order.changed', $id)) update_option($key, $marker, false);
 }
@@ -208,7 +211,11 @@ function canonical_snapshot(array $event): ?array {
     if ($remaining) return null;
     $refunds = refund_evidence($order);
     if ($refunds === null) return null;
-    $settled = fixture_enabled() && fixture_settled($order);
+    $settled = settled_order($order);
+    // A provider outage must not suppress independently confirmed refunds.
+    if ($settled === null && !$refunds['count']) return null;
+    $settled ??= false;
+    if ($settled) remember_reader($id);
     return $base + ['wp_order_id' => $order->get_id(), 'wp_user_id' => $id, 'status' => $order->get_status(),
         'paid' => $order->is_paid(), 'refunded' => $refunds['count'] > 0, 'settled' => $settled,
         'line_count' => count($lines), 'lines' => $lines, 'refunds' => $refunds, 'account' => $account];
