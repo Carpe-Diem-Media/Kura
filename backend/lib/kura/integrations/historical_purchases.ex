@@ -5,7 +5,10 @@ defmodule Kura.Integrations.HistoricalPurchases do
   """
   alias Kura.Integrations.{Apply, Refunds}
 
-  def reconcile(orders, users, entitlements) do
+  def reconcile(_orders, _users, _entitlements, :unavailable),
+    do: {:error, :hold_evidence_unavailable}
+
+  def reconcile(orders, users, entitlements, {:complete, order_syncs}) do
     owners = Enum.group_by(users, &{&1.source_site, &1.wp_user_id})
     identities = Enum.frequencies_by(users, & &1.id)
 
@@ -21,6 +24,7 @@ defmodule Kura.Integrations.HistoricalPurchases do
         compare_order(key, copies, owners, identities, grants)
       end)
       |> Map.new()
+      |> apply_holds(order_syncs)
 
     rows =
       (Map.keys(sources) ++ Map.keys(grants))
@@ -37,6 +41,23 @@ defmodule Kura.Integrations.HistoricalPurchases do
       eligible: Enum.count(rows, & &1.eligible),
       rows: rows
     }
+  end
+
+  # A refund can precede the first grant. Its hold survives a later refund-free snapshot.
+  defp apply_holds(sources, order_syncs) do
+    for sync <- order_syncs, item <- sync.withheld_items, reduce: sources do
+      rows ->
+        key = {sync.source_site, sync.wp_order_id, item}
+
+        Map.update(rows, key, review(:unmatched_hold), fn
+          %{status: :refunded} = row ->
+            row
+
+          row ->
+            reasons = [:withheld_item | List.delete(row.reasons, :missing_entitlement)]
+            row |> Map.delete(:missing) |> Map.merge(result(:review, reasons))
+        end)
+    end
   end
 
   defp compare_order({site, order}, copies, owners, identities, grants) do

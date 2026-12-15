@@ -52,7 +52,7 @@ defmodule Kura.HistoricalPurchasesTest do
   }
 
   defp run(orders, grants \\ [], users \\ [@user]),
-    do: HistoricalPurchases.reconcile(orders, users, grants)
+    do: HistoricalPurchases.reconcile(orders, users, grants, {:complete, []})
 
   defp with_line(line), do: %{@order | "lines" => [line]}
 
@@ -80,33 +80,79 @@ defmodule Kura.HistoricalPurchasesTest do
   def example do
     audio = %{@line | "id" => 31, "variation" => 3, "historical" => {:reviewed, 20, 3, [@mp3]}}
 
-    run(
+    HistoricalPurchases.reconcile(
       [
         %{@order | "lines" => [@line, audio], "line_count" => 2},
         refund(%{@order | "wp_order_id" => 2}),
         %{@order | "wp_order_id" => 3, "payment" => :manual_eft},
-        %{@order | "wp_order_id" => 4, "lines" => [%{@line | "historical" => :non_reader}]}
+        %{@order | "wp_order_id" => 4, "lines" => [%{@line | "historical" => :non_reader}]},
+        %{@order | "wp_order_id" => 5}
       ],
-      [@grant]
+      [@user],
+      [@grant],
+      {:complete, [%{source_site: "fixture", wp_order_id: 5, withheld_items: [30]}]}
     )
   end
 
   test "separate formats, independent refunded purchase, EFT and ordinary goods" do
     report = example()
     assert report == example()
-    assert report.source_lines == 5
+    assert report.source_lines == 6
     assert report.eligible == 2
-    assert report.counts == %{represented: 1, missing: 1, refunded: 1, review: 1, non_reader: 1}
+    assert report.counts == %{represented: 1, missing: 1, refunded: 1, review: 2, non_reader: 1}
 
     assert [
              %{status: :represented, scopes: [@epub]},
              %{missing: [@mp3]},
              %{status: :refunded},
              %{reasons: [:manual_eft]},
-             %{status: :non_reader}
+             %{status: :non_reader},
+             %{reasons: [:withheld_item]}
            ] = report.rows
 
     refute inspect(report) =~ "20.00"
+  end
+
+  test "a refund before delivery leaves a hold even when the refund disappears" do
+    holds = {:complete, [%{source_site: "fixture", wp_order_id: 1, withheld_items: [30]}]}
+
+    assert [%{status: :refunded, reasons: []}] =
+             HistoricalPurchases.reconcile([refund(@order)], [@user], [], holds).rows
+
+    for grants <- [[], [@grant]] do
+      report = HistoricalPurchases.reconcile([@order], [@user], grants, holds)
+      assert report.eligible == 0
+      assert [%{status: :review, reasons: [:withheld_item]}] = report.rows
+    end
+  end
+
+  test "only the exact site, order and item are held and unmatched holds stay visible" do
+    holds =
+      {:complete,
+       [
+         %{source_site: "fixture", wp_order_id: 1, withheld_items: [30, 32]},
+         %{source_site: "other", wp_order_id: 2, withheld_items: [30]}
+       ]}
+
+    pair = %{@order | "lines" => [@line, %{@line | "id" => 31}], "line_count" => 2}
+    independent = %{@order | "wp_order_id" => 2}
+    report = HistoricalPurchases.reconcile([pair, independent], [@user], [], holds)
+    assert report.eligible == 2
+
+    assert [
+             %{source: {"fixture", 1, 30}, reasons: [:withheld_item]},
+             %{source: {"fixture", 1, 31}, status: :missing},
+             %{source: {"fixture", 1, 32}, reasons: [:unmatched_hold]},
+             %{source: {"fixture", 2, 30}, status: :missing},
+             %{source: {"other", 2, 30}, reasons: [:unmatched_hold]}
+           ] = report.rows
+  end
+
+  test "unavailable hold evidence cannot certify an empty hold inventory" do
+    assert {:error, :hold_evidence_unavailable} =
+             HistoricalPurchases.reconcile([@order], [@user], [], :unavailable)
+
+    assert run([@order]).eligible == 1
   end
 
   test "bundle compares exact historical rights, independent of current offer or quantity" do

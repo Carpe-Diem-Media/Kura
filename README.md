@@ -241,8 +241,11 @@ elixir -pa '_build/test/lib/*/ebin' -e 'ExUnit.start(); Code.require_file("test/
 ```
 
 This runs the focused tests and prints the fixture report without starting Kura,
-loading runtime credentials or opening a database. Five lines yield two eligible
-purchases (one represented, one missing), one refund, one manual EFT for review
-and one non-reader item. Change only synthetic fixtures. There is no import mode.
+loading runtime credentials or opening a database. The example supplies a complete
+OrderSync inventory with item 30 withheld on fixture order 5. Six lines yield
+two eligible purchases (one represented, one missing), one confirmed refund,
+one non-reader item and two reviews (manual EFT and a persistent hold).
+Pass `:unavailable` if hold evidence is missing. Only `{:complete, []}` asserts
+an empty inventory. Change only synthetic fixtures. There is no import mode.
 KURA-04 acceptance, reviewed source evidence and explicit owner approval remain
 prerequisites for migration and cutover.
