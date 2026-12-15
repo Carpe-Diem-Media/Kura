@@ -29,6 +29,15 @@ Expand a heading to see its children. Use its arrow to open the heading itself. 
 
 The reader accepts an optional `navigation` object in signed file metadata. The current backend omits it. The standalone lab reads the same structure from generated `.json` sidecars. Match `file_id`, integer `version` and `sha256`. For EPUB, `references` maps book → chapter → verse labels to exact native contents links with fragments. For MP3, `chapters` maps labels to unique elapsed milliseconds within the track. The synthetic bundle indexes selected chapters and the short track has two cues. Neither fixture proves NNT compatibility.
 
+For the [verified NNT edition](../docs/kura-04g/README.md), open the book icon and enter a reference such as `Joh 3:16` or `1 Kor 13`. Expand a book and chapter to choose a verse, or use the arrow to open the book or chapter. Dismiss the sheet to keep your place. Lookup works offline. An absent verse leaves the sheet open.
+
+To verify the compiled metadata from an authorized local checkout of the legacy reference commit, run these commands in `app/` with `LEGACY` set to that checkout. The generator reads private files in place and emits only navigation metadata.
+
+```sh
+python3 tool/nnt_index.py "$LEGACY/tools/bible_toc/output/nnt.epub" "$LEGACY/assets/bible" | cmp - lib/nnt_index.dart
+flutter test --no-pub test/navigation_test.dart test/reference_test.dart
+```
+
 ## Protected downloads
 
 Sign in and refresh online. Choose Download for an available format. Pause retains a partial copy and Retry requests a new 15-minute link. Remove download cancels the attempt and deletes its local bytes. Read and Listen work offline while the signed catalogue remains valid. The language preference stays on the device after sign-out.

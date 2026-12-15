@@ -1,6 +1,8 @@
 import 'package:flutter_readium/flutter_readium.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'nnt_index.dart';
+
 sealed class ContentLocator {}
 
 final class ReadingTarget extends ContentLocator {
@@ -19,29 +21,39 @@ class NavigationNode {
     this.label,
     this.target, [
     this.children = const [],
+    this.aliases = const [],
   ]);
   final String id, label;
   final ContentLocator? target;
   final List<NavigationNode> children;
+  final List<String> aliases;
 }
 
-// Only the signed catalogue (or the standalone synthetic lab) supplies indexes.
+// Call only after the downloaded file or lab fixture passes SHA-256 verification.
 class Supplement {
-  const Supplement._(this.data);
+  const Supplement._(this.data, {this.verifiedNnt = false});
+  final bool verifiedNnt;
   final Map data;
   static Supplement? match(
     Object? input,
     String id,
     int version,
     String digest,
-  ) =>
-      input is Map &&
-          input['file_id'] == id &&
-          input['version'] is int &&
-          input['version'] == version &&
-          input['sha256'] == digest
-      ? Supplement._(input)
-      : null;
+  ) {
+    if (version == 1 && digest == nntDigest) {
+      return Supplement._(
+        Map.unmodifiable({'file_id': id, 'version': version, 'sha256': digest}),
+        verifiedNnt: true,
+      );
+    }
+    return input is Map &&
+            input['file_id'] == id &&
+            input['version'] is int &&
+            input['version'] == version &&
+            input['sha256'] == digest
+        ? Supplement._(input)
+        : null;
+  }
 
   List<NavigationNode> chapters(Duration? duration) {
     final entries = data['chapters'];
@@ -105,7 +117,11 @@ class PublicationNavigation {
     contents = native.isEmpty && !pdf
         ? _nodes(publication.readingOrder, 'spine')
         : native;
-    references = pdf ? const [] : supplement?.references(_anchors) ?? const [];
+    references = pdf
+        ? const []
+        : supplement?.verifiedNnt == true
+        ? _verifiedReferences()
+        : supplement?.references(_anchors) ?? const [];
   }
 
   final Publication publication;
@@ -116,6 +132,65 @@ class PublicationNavigation {
       item.href.split('#').first: item,
   };
   final _anchors = <String, ReadingTarget>{};
+  bool get supportsLookup =>
+      references.isNotEmpty && references.first.aliases.isNotEmpty;
+
+  // The generator verified every ID in this exact archive. Its NCX only
+  // links to books. Never treat arbitrary sidecar fragments as verified IDs.
+  List<NavigationNode> _verifiedReferences() {
+    final books = <NavigationNode>[];
+    for (final (slug, aliases, chapters) in nntBooks) {
+      final path = 'OEBPS/Text/$slug.xhtml';
+      final resource = _spine[path];
+      if (resource?.type != 'application/xhtml+xml') return const [];
+      final start = _target(resource!);
+      if (start == null) return const [];
+      NavigationNode entry(
+        String id,
+        int number, [
+        List<NavigationNode> children = const [],
+      ]) {
+        // An ID that begins with a digit is not a valid bare CSS selector.
+        final locator = start.locator.copyWith(
+          locations: Locations(fragments: [id], cssSelector: '[id="$id"]'),
+        );
+        return NavigationNode(id, '$number', ReadingTarget(locator), children);
+      }
+
+      final sections = <NavigationNode>[];
+      for (final (i, verses) in chapters.indexed) {
+        final chapter = '$slug-${i + 1}';
+        sections.add(
+          entry(chapter, i + 1, [
+            for (final v in verses) entry('$chapter-$v', v),
+          ]),
+        );
+      }
+      books.add(NavigationNode(slug, aliases.first, start, sections, aliases));
+    }
+    return books;
+  }
+
+  ReadingTarget? lookup(String input) {
+    if (!supportsLookup || input.length > 100) return null;
+    final query = input.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final match = RegExp(r'^(.+) ([0-9]+)(?::([0-9]+))?$').firstMatch(query);
+    if (match == null) return null;
+    final book = references
+        .where((b) => b.aliases.any((name) => name.toLowerCase() == match[1]))
+        .firstOrNull;
+    NavigationNode? numbered(NavigationNode? parent, String digits) {
+      final number = int.tryParse(digits);
+      if (number == null) return null;
+      return parent?.children.where((n) => n.label == '$number').firstOrNull;
+    }
+
+    final chapter = numbered(book, match[2]!);
+    final verse = match[3];
+    return (verse == null ? chapter : numbered(chapter, verse))?.target
+        as ReadingTarget?;
+  }
+
   int get pageCount {
     final count = publication.metadata.numberOfPages ?? 0;
     return pdf && _spine.isNotEmpty && count > 0 ? count : 0;
@@ -176,46 +251,127 @@ Future<ContentLocator?> chooseDestination(
   List<NavigationNode> nodes,
   bool af, {
   PublicationNavigation? pages,
+  PublicationNavigation? references,
 }) {
   return showModalBottomSheet<ContentLocator>(
     context: context,
     useSafeArea: true,
+    isScrollControlled: references != null,
     builder: (sheet) {
       void go(ContentLocator target) => Navigator.pop(sheet, target);
-      Widget row(NavigationNode node) {
+      Widget row(NavigationNode node, [int depth = 0]) {
+        final label = switch (depth) {
+          1 when references != null =>
+            '${af ? "Hoofstuk" : "Chapter"} ${node.label}',
+          2 when references != null => '${af ? "Vers" : "Verse"} ${node.label}',
+          _ => node.label,
+        };
         final target = node.target;
         if (node.children.isEmpty) {
-          return ListTile(title: Text(node.label), onTap: () => go(target!));
+          return ListTile(title: Text(label), onTap: () => go(target!));
         }
         return ExpansionTile(
           key: PageStorageKey(node.id),
           leading: target == null
               ? null
               : IconButton(
-                  tooltip: '${af ? "Gaan na" : "Go to"} ${node.label}',
+                  tooltip: '${af ? "Gaan na" : "Go to"} $label',
                   onPressed: () => go(target),
                   icon: const Icon(Icons.arrow_forward),
                 ),
-          title: Text(node.label),
+          title: Text(label),
           childrenPadding: const EdgeInsets.only(left: 12),
-          children: node.children.map(row).toList(),
+          children: node.children
+              .map((child) => row(child, depth + 1))
+              .toList(),
         );
       }
 
       final count = pages?.pageCount ?? 0;
+      final list = ListView.builder(
+        itemCount: nodes.length + count,
+        itemBuilder: (_, i) {
+          if (i < nodes.length) return row(nodes[i]);
+          final number = i - nodes.length + 1;
+          return ListTile(
+            title: Text('${af ? "Bladsy" : "Page"} $number'),
+            onTap: () => go(pages!.page(number)!),
+          );
+        },
+      );
+      if (references == null) return SafeArea(child: list);
       return SafeArea(
-        child: ListView.builder(
-          itemCount: nodes.length + count,
-          itemBuilder: (_, i) {
-            if (i < nodes.length) return row(nodes[i]);
-            final number = i - nodes.length + 1;
-            return ListTile(
-              title: Text('${af ? "Bladsy" : "Page"} $number'),
-              onTap: () => go(pages!.page(number)!),
-            );
-          },
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
+          ),
+          child: FractionallySizedBox(
+            heightFactor: .9,
+            child: Column(
+              children: [
+                _ReferenceField(af, references, go),
+                Expanded(child: list),
+              ],
+            ),
+          ),
         ),
       );
     },
   );
+}
+
+class _ReferenceField extends StatefulWidget {
+  const _ReferenceField(this.af, this.navigation, this.go);
+  final bool af;
+  final PublicationNavigation navigation;
+  final ValueChanged<ContentLocator> go;
+  @override
+  State<_ReferenceField> createState() => _ReferenceFieldState();
+}
+
+class _ReferenceFieldState extends State<_ReferenceField> {
+  String query = '';
+  bool invalid = false;
+
+  void submit(String value) {
+    final target = widget.navigation.lookup(value);
+    if (target == null) {
+      setState(() => invalid = true);
+    } else {
+      widget.go(target);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final af = widget.af;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 20, 16, 8),
+      child: TextField(
+        maxLength: 100,
+        textInputAction: TextInputAction.search,
+        onSubmitted: submit,
+        onChanged: (value) {
+          query = value;
+          if (invalid) setState(() => invalid = false);
+        },
+        decoration: InputDecoration(
+          counterText: '',
+          labelText: af ? 'Skrifverwysing' : 'Scripture reference',
+          hintText: 'Joh 3:16',
+          errorText: invalid
+              ? (af
+                    ? 'Verwysing nie in hierdie uitgawe nie.'
+                    : 'Reference not found in this edition.')
+              : null,
+          errorMaxLines: 2,
+          suffixIcon: IconButton(
+            tooltip: af ? 'Gaan na' : 'Go to',
+            icon: const Icon(Icons.search),
+            onPressed: () => submit(query),
+          ),
+        ),
+      ),
+    );
+  }
 }

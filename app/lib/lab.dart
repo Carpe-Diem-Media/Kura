@@ -70,20 +70,25 @@ class _ShelfState extends State<Shelf> {
       final positions = await Positions.open(root);
       final saved = await positions.read(edition.key);
       Future<void> save(String value) => positions.save(edition.key, value);
-      Supplement? supplement;
+      Object? metadata;
       final index = File('${edition.file.path}.json');
       if (await index.exists()) {
         try {
-          supplement = Supplement.match(
-            jsonDecode(await index.readAsString()),
-            sample.file,
-            1,
-            edition.key.split('/').last,
-          );
+          if (await index.length() <= 1024 * 1024) {
+            metadata = jsonDecode(await index.readAsString());
+          }
+        } on FileSystemException {
+          // A missing sidecar does not invalidate the verified publication.
         } on FormatException {
           // An invalid optional index leaves native navigation available.
         }
       }
+      final supplement = Supplement.match(
+        metadata,
+        sample.file,
+        1,
+        edition.key.split('/').last,
+      );
       Widget page;
       if (audio) {
         final source = AudioSource.uri(
@@ -275,6 +280,7 @@ class _ReadingState extends State<Reading> {
       context,
       references ? navigation.references : navigation.contents,
       widget.af,
+      references: references && navigation.supportsLookup ? navigation : null,
       pages: navigation.pdf ? navigation : null,
     );
     if (target is! ReadingTarget || !mounted || widget.valid?.call() == false) {
