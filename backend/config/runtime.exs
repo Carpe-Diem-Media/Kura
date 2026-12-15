@@ -34,6 +34,7 @@ if config_env() == :dev do
             "KURA_SNAPSHOT_KEY",
             "KURA_MAPPING_KEY",
             "KURA_PUBLICATION_KEY",
+            "KURA_ENTITLEMENT_KEY",
             "R2_UPLOAD_ACCESS_KEY_ID",
             "R2_UPLOAD_SECRET_ACCESS_KEY",
             "KURA_WP_ORIGIN",
@@ -60,6 +61,7 @@ if config_env() == :dev do
     ttl: String.to_integer(System.get_env("R2_URL_TTL_SECONDS", "900"))
 
   config :kura, :publication_key, get.("KURA_PUBLICATION_KEY")
+  config :kura, :entitlement_key, get.("KURA_ENTITLEMENT_KEY")
 
   config :kura, :r2_upload,
     access_key_id: get.("R2_UPLOAD_ACCESS_KEY_ID"),
@@ -82,6 +84,7 @@ end
 if config_env() == :test do
   config :kura, :offline_fixture_seed, Base.encode64(:crypto.strong_rand_bytes(32))
   config :kura, :publication_key, Base.url_encode64(:crypto.strong_rand_bytes(32))
+  config :kura, :entitlement_key, Base.url_encode64(:crypto.strong_rand_bytes(32))
   config :kura, :r2_upload, access_key_id: "test-writer", secret_access_key: "test-write-only"
   config :kura, :mapping_key, Base.url_encode64(:crypto.strong_rand_bytes(32))
 

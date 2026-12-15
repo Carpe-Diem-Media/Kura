@@ -48,6 +48,18 @@ defmodule Kura.Accounts.User do
   actions do
     defaults [:read]
 
+    read :staff_reader do
+      argument :reader, :uuid, allow_nil?: false
+
+      filter expr(
+               id == ^arg(:reader) and
+                 (is_nil(source_site) or source_site == ^actor(:source_site))
+             )
+
+      prepare build(select: [:status, :wp_user_id, :store_disabled])
+      get? true
+    end
+
     read :get_by_subject do
       argument :subject, :string, allow_nil?: false
       filter expr(status == :active)
@@ -113,6 +125,10 @@ defmodule Kura.Accounts.User do
   end
 
   policies do
+    policy action(:staff_reader) do
+      authorize_if {Kura.Library.Actor, kinds: [:operator]}
+    end
+
     policy action(:get_by_subject) do
       authorize_if AshAuthentication.Checks.AshAuthenticationInteraction
     end

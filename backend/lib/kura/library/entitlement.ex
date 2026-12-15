@@ -49,6 +49,12 @@ defmodule Kura.Library.Entitlement do
   actions do
     defaults [:read]
 
+    read :staff_grants do
+      argument :reader, :uuid, allow_nil?: false
+      filter expr(user_id == ^arg(:reader) and source_site == ^actor(:source_site))
+      prepare build(sort: [granted_at: :desc])
+    end
+
     for {name, kind} <- [grant_purchase: :purchase, grant_manual: :manual, grant_free: :free] do
       create name do
         accept if(kind == :purchase,
@@ -98,6 +104,10 @@ defmodule Kura.Library.Entitlement do
   end
 
   policies do
+    policy action(:staff_grants) do
+      authorize_if {Kura.Library.Actor, kinds: [:operator]}
+    end
+
     policy action([:read, :grant_manual, :correct_owner]) do
       authorize_if {Actor, kinds: [:operator]}
     end

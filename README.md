@@ -174,6 +174,20 @@ Run the isolated WooCommerce command under KURA-03B for the screen, nonce and si
 devcore-project run test -- bash -c 'cd backend && mix test test/publication_controller_test.exs test/library_test.exs'
 ```
 
+## KURA-03F entitlement administration
+
+For development, use the site and HTTPS origin above. Configure a separate random `KURA_ENTITLEMENT_KEY` of at least 32 bytes on both servers. The plugin grants no capabilities. WordPress hides this menu in production and Phoenix loads the key only in development or isolated tests.
+
+Open **WooCommerce → Kura entitlements** with `kura_manage_entitlements`. Enter an exact reader UUID or verified login email. Imported contact addresses cannot identify readers. A linked store account without a verified login appears as unclaimed.
+
+Select a published scope to grant manual access or revoke one grant. Give a reason for each change. Resubmitting the same grant form reuses its operation reference. After an uncertain response, look up the reader again before starting a new grant. Check effective access separately from the selected grant and review its ten most recent changes. Purchase corrections stay in the verified commerce workflow.
+
+Run the isolated WooCommerce command under KURA-03B and the backend tests below.
+
+```sh
+devcore-project run test -- bash -c 'cd backend && mix test test/library_test.exs test/sync_apply_test.exs'
+```
+
 ## Isolated Android acceptance build
 
 The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing and trusted TLS. Never point it at a production site. The test helper in `wordpress/tests/fixture-authority.php` supplies synthetic account and settlement evidence only for the isolated fixture. Do not install it as part of the plugin.

@@ -7,19 +7,29 @@ const PUBLICATION_CAP = 'kura_manage_publications';
 const PUBLICATION_FIELDS = ['title', 'author', 'description', 'language', 'cover_url'];
 
 function publication_request(string $command, array $input, string $reason = ''): array {
+    return library_request('Publication', $command, $input, $reason);
+}
+
+function library_request(string $service, string $command, array $input, string $reason): array {
     $failure = ['error' => 'unavailable'];
-    if (!current_user_can(PUBLICATION_CAP) || !defined('KURA_SITE') || !defined('KURA_API_ORIGIN')
+    $capability = match ($service) {
+        'Publication' => PUBLICATION_CAP,
+        'Entitlement' => ENTITLEMENT_CAP,
+    };
+    $setting = 'KURA_' . strtoupper($service) . '_KEY';
+    if (!current_user_can($capability) || !defined('KURA_SITE') || !defined('KURA_API_ORIGIN')
         || wp_parse_url(KURA_API_ORIGIN, PHP_URL_SCHEME) !== 'https'
-        || !defined('KURA_PUBLICATION_KEY') || strlen(KURA_PUBLICATION_KEY) < 32) return $failure;
-    foreach (['KURA_MAPPING_KEY', 'KURA_OPERATOR_KEY', 'KURA_EVENT_KEY', 'KURA_IDENTITY_KEY', 'KURA_SNAPSHOT_KEY'] as $key) {
-        if (defined($key) && constant($key) === KURA_PUBLICATION_KEY) return $failure;
+        || !defined($setting) || strlen(constant($setting)) < 32) return $failure;
+    foreach (['KURA_PUBLICATION_KEY', 'KURA_ENTITLEMENT_KEY', 'KURA_MAPPING_KEY', 'KURA_OPERATOR_KEY',
+        'KURA_EVENT_KEY', 'KURA_IDENTITY_KEY', 'KURA_SNAPSHOT_KEY'] as $key) {
+        if ($key !== $setting && defined($key) && constant($key) === constant($setting)) return $failure;
     }
     $body = wp_json_encode(['site' => KURA_SITE, 'staff_id' => get_current_user_id(), 'time' => time(),
         'command' => $command, 'input' => (object) $input, 'reason' => $reason]);
-    $response = wp_remote_post(rtrim(KURA_API_ORIGIN, '/') . '/v1/staff/publications', [
+    $response = wp_remote_post(rtrim(KURA_API_ORIGIN, '/') . '/v1/staff/' . strtolower($service) . 's', [
         'timeout' => $command === 'check' ? 100 : 15, 'redirection' => 0, 'body' => $body,
         'headers' => ['Content-Type' => 'application/json',
-            'X-Kura-Publication' => hash_hmac('sha256', $body, KURA_PUBLICATION_KEY)],
+            'X-Kura-' . $service => hash_hmac('sha256', $body, constant($setting))],
     ]);
     if (is_wp_error($response) || !in_array(wp_remote_retrieve_response_code($response), [200, 409], true)) return $failure;
     $result = json_decode(wp_remote_retrieve_body($response), true);
