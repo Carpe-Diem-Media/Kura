@@ -5,6 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_lab/navigation.dart';
 
+class _TrackedPublication extends Publication {
+  _TrackedPublication({
+    required super.metadata,
+    required super.readingOrder,
+    required super.tableOfContents,
+  });
+
+  final lookups = <String>[];
+
+  @override
+  Link? linkWithHref(String href) {
+    lookups.add(href);
+    return super.linkWithHref(href);
+  }
+}
+
 void main() {
   const spine = Link(href: 'text.xhtml', type: 'application/xhtml+xml');
   const verse = Link(href: 'text.xhtml#v4', title: 'Vers vier');
@@ -34,6 +50,38 @@ void main() {
   };
   Supplement? match(Object? input) =>
       Supplement.match(input, 'file', 1, 'digest');
+  test('opening a flat EPUB resolves only the selected locator on demand', () {
+    const last = Link(href: 'end.xhtml', type: 'application/xhtml+xml');
+    const destination = Link(href: 'end.xhtml#v4', title: 'Last verse');
+    final publication = _TrackedPublication(
+      metadata: book.metadata,
+      readingOrder: const [spine, last],
+      tableOfContents: const [spine, destination],
+    );
+    final nav = PublicationNavigation(publication);
+    final target = nav.contents.last.target as ReadingTarget;
+    expect(publication.lookups, isEmpty);
+    expect(target.locator.locations!.position, 2);
+    expect(target.locator.locations!.cssSelector, '#v4');
+    expect(target.locator.title, 'Last verse');
+    expect(publication.lookups, ['end.xhtml']);
+  });
+
+  test('an unresolved fragment-bearing spine entry stays unavailable', () {
+    const item = Link(
+      href: 'text.xhtml#section',
+      type: 'application/xhtml+xml',
+    );
+    final nav = PublicationNavigation(
+      Publication(
+        metadata: book.metadata,
+        readingOrder: const [item],
+        tableOfContents: const [verse],
+      ),
+    );
+    expect(nav.contents, isEmpty);
+  });
+
   test('nested contents retain groups, parent destinations and exact anchors across restart', () {
     final nav = PublicationNavigation(
       book,
