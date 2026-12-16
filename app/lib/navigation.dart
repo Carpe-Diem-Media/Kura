@@ -379,10 +379,10 @@ class _ReferenceFieldState extends State<_ReferenceField> {
         decoration: InputDecoration(
           counterText: '',
           labelText: af ? 'Skrifverwysing' : 'Scripture reference',
-          hintText: 'Joh 3:16',
+          hintText: af ? 'Joh 3:16' : 'John 3:16',
           errorText: invalid
               ? (af
-                    ? 'Verwysing nie in hierdie uitgawe nie.'
+                    ? 'Hierdie verwysing kom nie in die uitgawe voor nie.'
                     : 'Reference not found in this edition.')
               : null,
           errorMaxLines: 2,

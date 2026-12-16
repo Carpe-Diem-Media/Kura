@@ -218,7 +218,7 @@ class _LibraryShellState extends State<LibraryShell> {
         const SizedBox(height: 24),
         FilledButton(
           onPressed: () => setState(() => destination = 2),
-          child: Text(t('Go to profile', 'Gaan na profiel')),
+          child: Text(t('Go to Profile', 'Gaan na Profiel')),
         ),
       ] else ...[
         if (featured.isEmpty) ...[
@@ -230,17 +230,17 @@ class _LibraryShellState extends State<LibraryShell> {
           Text(
             widget.account.books.isEmpty
                 ? t(
-                    'Refresh your library in Profile or link your existing Voelgoed purchases when you sign in.',
-                    'Werk jou biblioteek onder Profiel by of koppel jou vorige Voelgoed-aankope wanneer jy aanmeld.',
+                    'Update your library in Profile, or link your previous Voelgoed purchases when you sign in.',
+                    'Werk jou biblioteek onder Profiel by, of koppel jou vorige Voelgoed-aankope wanneer jy aanmeld.',
                   )
                 : t(
-                    'Open a book to pick up here next time.',
-                    'Maak ’n boek oop om volgende keer hier voort te gaan.',
+                    'Open a book. Next time, you can continue where you left off.',
+                    'Maak ’n boek oop. Volgende keer kan jy aangaan waar jy opgehou het.',
                   ),
           ),
           TextButton(
             onPressed: () => openLibrary(0),
-            child: Text(t('Browse library', 'Blaai deur biblioteek')),
+            child: Text(t('Browse your library', 'Blaai deur jou biblioteek')),
           ),
         ],
         for (final e in featured) resume(e.book, e.file),
@@ -270,17 +270,17 @@ class _LibraryShellState extends State<LibraryShell> {
   }
 
   String stageLabel(Stage stage) => switch (stage) {
-    Stage.queued => t('Queued', 'In tou'),
+    Stage.queued => t('Waiting to start', 'Wag om te begin'),
     Stage.downloading => t(
       'Preparing for offline use',
       'Berei voor vir vanlyn gebruik',
     ),
     Stage.paused => t('Paused', 'Onderbreek'),
-    Stage.failed => t('Failed', 'Misluk'),
-    Stage.verifying => t('Verifying', 'Word nagegaan'),
+    Stage.failed => t('Preparation failed', 'Voorbereiding het misluk'),
+    Stage.verifying => t('Checking file', 'Lêer word nagegaan'),
     Stage.ready => t('Available offline', 'Vanlyn beskikbaar'),
-    Stage.locked => t('Locked', 'Gesluit'),
-    Stage.removed => t('Removing', 'Word verwyder'),
+    Stage.locked => t('Access unavailable', 'Toegang nie beskikbaar nie'),
+    Stage.removed => t('Removing…', 'Word verwyder…'),
   };
 
   Widget bookRow(Json book) => Padding(
@@ -376,7 +376,9 @@ class _LibraryShellState extends State<LibraryShell> {
       const SizedBox(height: 16),
       TextField(
         decoration: InputDecoration(
-          labelText: t('Search title or author', 'Soek titel of outeur'),
+          label: Text(
+            t('Search by title or author', 'Soek volgens titel of skrywer'),
+          ),
           prefixIcon: const Icon(Icons.search),
           filled: true,
           fillColor: Colors.white,
@@ -393,9 +395,9 @@ class _LibraryShellState extends State<LibraryShell> {
         child: Row(
           children: [
             for (final (i, label) in [
-              t('All', 'Almal'),
+              t('All', 'Alles'),
               t('E-books', 'E-boeke'),
-              t('Audiobooks', 'Oudioboeke'),
+              t('Audiobooks', 'Luisterboeke'),
               t('Offline', 'Vanlyn'),
             ].indexed)
               Padding(
@@ -426,8 +428,8 @@ class _LibraryShellState extends State<LibraryShell> {
           filter == 0)
         Text(
           t(
-            'Missing a book? Refresh your library in Profile or contact Voelgoed support through its official website.',
-            'Ontbreek ’n boek? Werk jou biblioteek by onder Profiel of kontak Voelgoed-ondersteuning deur die amptelike webwerf.',
+            "Can't find a book? Update your library in Profile or contact Voelgoed through its official website.",
+            'Kan jy nie ’n boek vind nie? Werk jou biblioteek onder Profiel by of kry hulp op Voelgoed se amptelike webwerf.',
           ),
         ),
       if (books.isEmpty)
@@ -481,7 +483,9 @@ class _LibraryShellState extends State<LibraryShell> {
                     widget.account.enrollment != enrollment ||
                     matches.isEmpty) {
                   return Center(
-                    child: Text(t('Access locked', 'Toegang gesluit')),
+                    child: Text(
+                      t('Access unavailable', 'Toegang nie beskikbaar nie'),
+                    ),
                   );
                 }
                 final book = matches.first;
@@ -537,7 +541,7 @@ class _LibraryShellState extends State<LibraryShell> {
                               ?.copyWith(color: bronze),
                         ),
                       ),
-                    section(t('Your formats', 'Jou formate')),
+                    section(t('Your formats', 'Jou beskikbare formate')),
                     for (final scope in book['scopes'] as List)
                       if (scope['file'] == null)
                         ListTile(
@@ -580,7 +584,7 @@ class _LibraryShellState extends State<LibraryShell> {
                     if (availableOffline(book)) removalNote(),
                     if (book['description'] != null &&
                         book['description'].toString().trim().isNotEmpty) ...[
-                      section(t('About this book', 'Oor die boek')),
+                      section(t('About this book', 'Meer oor die boek')),
                       Text(
                         book['description'],
                         style: Theme.of(context).textTheme.bodyLarge
@@ -622,9 +626,10 @@ class _LibraryShellState extends State<LibraryShell> {
       }
     }
     final summary = [
-      if (preparing > 0) t('Preparing · $preparing', 'Besig · $preparing'),
+      if (preparing > 0)
+        t('Preparing · $preparing', 'Word voorberei · $preparing'),
       if (attention > 0)
-        t('Needs attention · $attention', 'Kort aandag · $attention'),
+        t('Needs attention · $attention', 'Aandag nodig · $attention'),
     ];
     return ListTile(
       contentPadding: EdgeInsets.zero,
@@ -668,15 +673,15 @@ class _LibraryShellState extends State<LibraryShell> {
       removalNote(),
       const SizedBox(height: 12),
       Text(
-        '${t("Storage used", "Berging gebruik")} · ${size(keys.fold<int>(0, (total, key) => total + downloads.jobs[key]!.bytes))}',
+        '${t("Storage used", "Bergruimte gebruik")} · ${size(keys.fold<int>(0, (total, key) => total + downloads.jobs[key]!.bytes))}',
       ),
       if (!widget.account.authorized || !widget.account.onlineSession)
         Text(controls.message),
       if (downloads.storageError)
         Text(
           t(
-            'Check storage space and try again.',
-            'Gaan bergingspasie na en probeer weer.',
+            'Check your available storage and try again.',
+            'Gaan jou beskikbare bergruimte na en probeer weer.',
           ),
         ),
       if (keys.isEmpty)
@@ -688,7 +693,11 @@ class _LibraryShellState extends State<LibraryShell> {
             final job = downloads.jobs[key]!;
             final item = known[key];
             final title =
-                item?.book['title'] ?? t('Locked copy', 'Geslote kopie');
+                item?.book['title'] ??
+                t(
+                  'Copy not currently accessible',
+                  'Kopie nie tans toeganklik nie',
+                );
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -705,14 +714,14 @@ class _LibraryShellState extends State<LibraryShell> {
                     value: (job.bytes / item.file.size).clamp(0.0, 1.0),
                     semanticsLabel: t(
                       'Offline preparation progress',
-                      'Vordering met vanlyn voorbereiding',
+                      'Vordering met voorbereiding vir vanlyn gebruik',
                     ),
                   ),
                 if (job.stage == Stage.failed)
                   Text(
                     t(
-                      'Reconnect or free up space, then try again.',
-                      'Koppel weer of maak ruimte beskikbaar en probeer weer.',
+                      'Check your internet connection or free up storage, then try again.',
+                      'Gaan jou internetverbinding na of maak bergruimte beskikbaar. Probeer dan weer.',
                     ),
                   ),
                 if (item != null)
@@ -738,8 +747,8 @@ class _LibraryShellState extends State<LibraryShell> {
 
   Widget removalNote() => Text(
     t(
-      'Removing an offline copy frees space. You still own the book.',
-      'As jy ’n vanlyn kopie verwyder, maak jy ruimte beskikbaar. Die boek bly joune.',
+      'Removing an offline copy frees up space on your device. You still own the book.',
+      'Wanneer jy ’n vanlyn kopie verwyder, maak jy bergruimte op jou toestel beskikbaar. Die boek bly joune.',
     ),
   );
 
@@ -752,7 +761,7 @@ class _LibraryShellState extends State<LibraryShell> {
           if (widget.account.account != null)
             ExpansionTile(
               leading: const Icon(Icons.person_outline),
-              title: const Text('Kura ID'),
+              title: Text(t('Kura ID', 'Kura-ID')),
               children: [SelectableText(widget.account.account!)],
             ),
           controls,
@@ -765,8 +774,8 @@ class _LibraryShellState extends State<LibraryShell> {
             children: [
               Text(
                 t(
-                  'When signing in, enter the code from your Voelgoed account to link previous purchases. Use your email code to recover access.',
-                  'Voer die kode uit jou Voelgoed-rekening in wanneer jy aanmeld om jou vorige aankope te koppel. Gebruik jou e-poskode om weer toegang te kry.',
+                  'To link your previous purchases, enter the link code from your Voelgoed account when you sign in. Use your email code to regain access to your Kura account.',
+                  'Voer die koppelkode uit jou Voelgoed-rekening in wanneer jy aanmeld om jou vorige aankope te koppel. Gebruik jou e-poskode om weer toegang tot jou Kura-rekening te kry.',
                 ),
               ),
             ],
@@ -804,13 +813,13 @@ class _LibraryShellState extends State<LibraryShell> {
         ],
       ),
     ),
-    section(t('Voelgoed and support', 'Voelgoed en ondersteuning')),
+    section(t('Voelgoed and support', 'Voelgoed en hulp')),
     panel(
       Column(
         children: [
           ListTile(
             leading: const Icon(Icons.support_agent),
-            title: Text(t('Contact support', 'Kontak ondersteuning')),
+            title: Text(t('Get help', 'Kry hulp')),
             subtitle: const SelectableText(
               'navrae@voelgoed.co.za\n016 982 3617',
             ),
@@ -822,8 +831,8 @@ class _LibraryShellState extends State<LibraryShell> {
             children: [
               Text(
                 t(
-                  'Signing out clears offline copies and reading or listening positions from this device. Contact Voelgoed for privacy enquiries.',
-                  'Afmelding verwyder vanlyn kopieë en lees- of luisterposisies van hierdie toestel. Kontak Voelgoed vir privaatheidsnavrae.',
+                  'Signing out removes your offline copies and saved reading and listening positions from this device. Contact Voelgoed for privacy enquiries.',
+                  'Wanneer jy afmeld, word jou vanlyn kopieë en gestoorde lees- en luisterplekke van hierdie toestel verwyder. Kontak Voelgoed vir privaatheidsnavrae.',
                 ),
               ),
             ],
@@ -863,7 +872,7 @@ class _LibraryShellState extends State<LibraryShell> {
         )
       else if (stage == Stage.queued || stage == Stage.downloading) ...[
         Text('${job!.bytes * 100 ~/ file.size}%'),
-        button(t('Pause', 'Pouse'), () => downloads.pause(file.key)),
+        button(t('Pause', 'Onderbreek'), () => downloads.pause(file.key)),
       ] else if (![
         Stage.locked,
         Stage.verifying,
@@ -872,8 +881,8 @@ class _LibraryShellState extends State<LibraryShell> {
         if (!inStorage && stage == Stage.failed)
           Text(
             t(
-              'Could not prepare offline copy.',
-              'Kon nie vanlyn kopie voorberei nie.',
+              'Could not prepare the offline copy.',
+              'Kon nie die vanlyn kopie voorberei nie.',
             ),
           ),
         button(
@@ -929,64 +938,67 @@ class AccountControls extends StatelessWidget {
   String get message => switch (model.status) {
     Status.ready =>
       model.phase == Phase.signingIn
-          ? t('Enter your email code.', 'Voer jou e-poskode in.')
+          ? t(
+              'Enter the code sent to your email address.',
+              'Voer die kode in wat na jou e-posadres gestuur is.',
+            )
           : model.account == null
           ? t('Sign in to see your books.', 'Meld aan om jou boeke te sien.')
           : '',
-    Status.syncing => t('Updating library…', 'Biblioteek word bygewerk…'),
+    Status.syncing => t(
+      'Updating your library…',
+      'Jou biblioteek word bygewerk…',
+    ),
     Status.accessRemoved => t(
-      'Library updated. You no longer have access to one or more formats.',
-      'Biblioteek bygewerk. Jy het nie meer toegang tot een of meer formate nie.',
+      'Your library has been updated. One or more formats are no longer available to you.',
+      'Jou biblioteek is bygewerk. Jy het nie meer toegang tot een of meer formate nie.',
     ),
     Status.current => t('Up to date', 'Op datum'),
     Status.offline =>
       model.authorized
           ? t(
-              'Update failed. Showing saved books.',
-              'Kon nie bywerk nie. Hier is jou gestoorde boeke.',
+              'Could not update your library. Your last saved library is still available.',
+              'Kon jou biblioteek nie bywerk nie. Jou bestaande biblioteek is steeds beskikbaar.',
             )
           : t(
-              'Could not update. Try again online.',
-              'Kon nie bywerk nie. Probeer weer aanlyn.',
+              'Could not update your library. Check your internet connection and try again.',
+              'Kon jou biblioteek nie bywerk nie. Gaan jou internetverbinding na en probeer weer.',
             ),
     Status.expired =>
       model.onlineSession
           ? t(
-              'Offline access expired. Refresh online to unlock your books.',
-              'Vanlyn toegang het verval. Werk aanlyn by om jou boeke te ontsluit.',
+              'Your offline access has expired. Update your library while connected to the internet to regain access.',
+              'Jou vanlyn toegang het verval. Werk jou biblioteek by terwyl jy aan die internet gekoppel is om weer toegang te kry.',
             )
           : !model.authorized
           ? t(
-              'Offline access expired. Sign in again.',
-              'Vanlyn toegang het verval. Meld weer aan.',
+              'Your offline access has expired. Sign in again to regain access.',
+              'Jou vanlyn toegang het verval. Meld weer aan om toegang te kry.',
             )
           : t(
               'Sign in again to update your library.',
               'Meld weer aan om jou biblioteek by te werk.',
             ),
     Status.denied => t(
-      'Access denied. Sign in again.',
-      'Toegang geweier. Meld weer aan.',
+      'Access denied. Please sign in again.',
+      'Toegang geweier. Meld asseblief weer aan.',
     ),
     Status.failed => t(
-      'Could not verify. Try again.',
-      'Kon nie bevestig nie. Probeer weer.',
+      'Verification failed. Please try again.',
+      'Verifiëring het misluk. Probeer asseblief weer.',
     ),
     Status.clock => t(
-      'Check your device clock and refresh.',
-      'Gaan jou toestel se tyd na en werk weer by.',
+      'Check the date and time on your device, then update your library.',
+      'Gaan die datum en tyd op jou toestel na en werk dan jou biblioteek by.',
     ),
-    Status.clearing => t(
-      'Clearing local access…',
-      'Plaaslike toegang word verwyder…',
-    ),
+    Status.clearing => t('Signing out…', 'Besig om af te meld…'),
     Status.cleanupRequired => t(
-      'Sign-out incomplete. Check device storage and try again before closing the app.',
-      'Afmelding is onvolledig. Gaan jou toestel se berging na en probeer weer voor jy die toepassing sluit.',
+      'Sign-out is incomplete. Check your device storage and try signing out again before closing the app.',
+      'Jy is nog nie volledig afgemeld nie. Gaan jou toestel se bergruimte na en probeer weer afmeld voordat jy die toepassing toemaak.',
     ),
     Status.storage => t(
-      'Check device storage and try again.',
-      'Gaan jou toestel se berging na en probeer weer.',
+      'Check your device storage and try again.',
+      'Gaan jou toestel se bergruimte na en probeer weer.',
     ),
   };
 
@@ -1020,7 +1032,7 @@ class AccountControls extends StatelessWidget {
           if (model.status == Status.cleanupRequired)
             FilledButton(
               onPressed: model.logout,
-              child: Text(t('Retry sign-out', 'Probeer weer afmeld')),
+              child: Text(t('Try signing out again', 'Probeer weer afmeld')),
             )
           else if (model.status == Status.clearing)
             Center(child: KuraLoading(af: af, size: 48))
@@ -1039,7 +1051,7 @@ class AccountControls extends StatelessWidget {
             else ...[
               ListTile(
                 leading: const Icon(Icons.sync),
-                title: Text(t('Refresh library', 'Werk biblioteek by')),
+                title: Text(t('Update library', 'Werk biblioteek by')),
                 subtitle: syncStatus
                     ? Semantics(liveRegion: true, child: Text(message))
                     : null,
@@ -1047,7 +1059,7 @@ class AccountControls extends StatelessWidget {
               ),
               ListTile(
                 leading: const Icon(Icons.alternate_email),
-                title: Text(t('Change email', 'Verander e-pos')),
+                title: Text(t('Change email address', 'Verander e-posadres')),
                 onTap: () => _openOtp(context, change: true),
               ),
             ],
@@ -1105,7 +1117,7 @@ class _OtpPageState extends State<OtpPage> {
         appBar: AppBar(
           title: Text(
             widget.change
-                ? t('Change email', 'Verander e-pos')
+                ? t('Change email address', 'Verander e-posadres')
                 : t('Sign in', 'Meld aan'),
           ),
         ),
@@ -1116,12 +1128,12 @@ class _OtpPageState extends State<OtpPage> {
               Text(
                 widget.change
                     ? t(
-                        'We will send a code to your current and new email addresses.',
-                        'Ons stuur ’n kode na jou huidige en nuwe e-posadresse.',
+                        "We'll send a verification code to each of your current and new email addresses.",
+                        'Ons stuur ’n bevestigingskode na jou huidige e-posadres en ’n aparte kode na jou nuwe e-posadres.',
                       )
                     : t(
-                        'We will email you a six-digit code. It expires after five minutes.',
-                        'Ons e-pos vir jou ’n sessyferkode. Dit verval ná vyf minute.',
+                        "We'll send you a six-digit code by email. The code is valid for five minutes.",
+                        'Ons stuur vir jou ’n kode met ses syfers per e-pos. Die kode is vyf minute lank geldig.',
                       ),
               ),
               const SizedBox(height: 16),
@@ -1142,8 +1154,8 @@ class _OtpPageState extends State<OtpPage> {
                 const SizedBox(height: 16),
                 Text(
                   t(
-                    'Already bought books? Get a one-time code from your store account for this email. Paste it here within 90 seconds.',
-                    'Koppel jou vorige Voelgoed-aankope. Kry ’n eenmalige kode vir dié e-posadres in jou Voelgoed-rekening. Plak dit binne 90 sekondes hier.',
+                    'Bought books from Voelgoed before? Get a one-time link code from your Voelgoed account for this email address. Paste it here within 90 seconds.',
+                    'Het jy al boeke by Voelgoed gekoop? Kry ’n eenmalige koppelkode vir hierdie e-posadres in jou Voelgoed-rekening. Plak die kode binne 90 sekondes hier in.',
                   ),
                 ),
                 TextField(
@@ -1165,7 +1177,10 @@ class _OtpPageState extends State<OtpPage> {
                       ? null
                       : (v) => setState(() => recover = v ?? false),
                   title: Text(
-                    t('Sign out other sessions', 'Meld ander sessies af'),
+                    t(
+                      'Sign me out of other sessions',
+                      'Meld my op ander toestelle af',
+                    ),
                   ),
                 ),
               ],
@@ -1177,9 +1192,11 @@ class _OtpPageState extends State<OtpPage> {
                     keyboardType: TextInputType.number,
                     maxLength: 6,
                     decoration: InputDecoration(
-                      labelText: t(
-                        'Code sent to current email',
-                        'Kode na huidige e-pos gestuur',
+                      label: Text(
+                        t(
+                          'Code sent to current email address',
+                          'Kode gestuur na huidige e-posadres',
+                        ),
                       ),
                     ),
                     onChanged: (_) => setState(() {}),
@@ -1190,12 +1207,14 @@ class _OtpPageState extends State<OtpPage> {
                   maxLength: 6,
                   autofillHints: const [AutofillHints.oneTimeCode],
                   decoration: InputDecoration(
-                    labelText: widget.change
-                        ? t(
-                            'Code sent to new email',
-                            'Kode na nuwe e-pos gestuur',
-                          )
-                        : t('Six-digit code', 'Sessyferkode'),
+                    label: Text(
+                      widget.change
+                          ? t(
+                              'Code sent to new email address',
+                              'Kode gestuur na nuwe e-posadres',
+                            )
+                          : t('Six-digit code', 'Kode met ses syfers'),
+                    ),
                   ),
                   onChanged: (_) => setState(() {}),
                 ),
@@ -1207,8 +1226,8 @@ class _OtpPageState extends State<OtpPage> {
                   liveRegion: true,
                   child: Text(
                     t(
-                      'Check your connection and use the latest code. After three sends, wait 15 minutes. Contact support if accounts conflict.',
-                      'Kontroleer jou verbinding en gebruik die nuutste kode. Wag 15 minute ná drie versoeke. Kontak ondersteuning as rekeninge bots.',
+                      "Check your internet connection and use the most recent code. If you've requested three codes, wait 15 minutes before trying again. Contact Voelgoed if you have trouble linking your account.",
+                      'Gaan jou internetverbinding na en gebruik die jongste kode. As jy drie kodes aangevra het, wag 15 minute voordat jy weer probeer. Kontak Voelgoed as jy sukkel om jou rekening te koppel.',
                     ),
                   ),
                 ),
@@ -1256,7 +1275,7 @@ class _OtpPageState extends State<OtpPage> {
                           email.text,
                           change: widget.change,
                         ),
-                  child: Text(t('Send another code', 'Stuur nog ’n kode')),
+                  child: Text(t('Send a new code', 'Stuur ’n nuwe kode')),
                 ),
             ],
           ),

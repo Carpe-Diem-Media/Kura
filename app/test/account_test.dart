@@ -189,11 +189,23 @@ void main() {
     await model.refresh();
     expect(model.status, Status.offline);
     expect(model.authorized, isTrue);
+    expect(
+      AccountControls(model, false).message,
+      contains('Your last saved library is still available.'),
+    );
+    expect(
+      AccountControls(model, true).message,
+      contains('Jou bestaande biblioteek is steeds beskikbaar.'),
+    );
     expect(cleared, isFalse);
     expect(await vault.read(key: 'session'), isNotNull);
     body = '{"error":"forbidden"}';
     await model.refresh();
     expect(model.status, Status.denied);
+    expect(
+      AccountControls(model, true).message,
+      'Toegang geweier. Meld asseblief weer aan.',
+    );
     expect(model.authorized, isFalse);
     expect(cleared, isTrue);
     expect(await vault.read(key: 'session'), isNull);
@@ -346,9 +358,21 @@ void main() {
     await model.refresh();
     expect(api.reads, 1);
     expect(model.authorized, isTrue);
+    expect(
+      AccountControls(model, true).message,
+      'Meld weer aan om jou biblioteek by te werk.',
+    );
     time = issued + 30 * 86400;
     await model.checkTime();
     expect(model.authorized, isFalse);
+    expect(
+      AccountControls(model, false).message,
+      'Your offline access has expired. Sign in again to regain access.',
+    );
+    expect(
+      AccountControls(model, true).message,
+      'Jou vanlyn toegang het verval. Meld weer aan om toegang te kry.',
+    );
     time = issued + 1;
     final restarted = create();
     await restarted.restore();
@@ -492,8 +516,10 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(MaterialApp(home: OtpPage(model, false)));
+    expect(find.textContaining('valid for five minutes'), findsOneWidget);
+    expect(find.textContaining('within 90 seconds'), findsOneWidget);
     expect(find.text('Link code (optional)'), findsOneWidget);
-    expect(find.text('Sign out other sessions'), findsOneWidget);
+    expect(find.text('Sign me out of other sessions'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'reader@example.com');
     tester.testTextInput.hide();
     await tester.pump();
@@ -540,9 +566,9 @@ void main() {
     await tester.ensureVisible(find.text('Stuur kode'));
     await tester.tap(find.text('Stuur kode'));
     await tester.pumpAndSettle();
-    expect(find.text('Kode na huidige e-pos gestuur'), findsOneWidget);
-    expect(find.text('Kode na nuwe e-pos gestuur'), findsOneWidget);
-    expect(find.text('Stuur nog ’n kode'), findsOneWidget);
+    expect(find.text('Kode gestuur na huidige e-posadres'), findsOneWidget);
+    expect(find.text('Kode gestuur na nuwe e-posadres'), findsOneWidget);
+    expect(find.text('Stuur ’n nuwe kode'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

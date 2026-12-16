@@ -114,6 +114,9 @@ class _ReaderState extends State<Reader> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    locale: af ? const Locale('af') : const Locale('en', 'ZA'),
+    supportedLocales: const [Locale('en', 'ZA'), Locale('af')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     debugShowCheckedModeBanner: false,
     scaffoldMessengerKey: messenger,
     theme: kuraTheme(),
@@ -135,8 +138,8 @@ class _ReaderState extends State<Reader> {
                     SnackBar(
                       content: Text(
                         af
-                            ? 'Kon nie taal stoor nie.'
-                            : 'Could not save language.',
+                            ? 'Kon nie jou taalvoorkeur stoor nie.'
+                            : 'Could not save your language preference.',
                       ),
                     ),
                   );
