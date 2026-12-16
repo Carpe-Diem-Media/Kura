@@ -1247,7 +1247,10 @@ defmodule Kura.SyncApplyTest do
           source_ref: "gift",
           reason: "gift",
           correlation_ref: "gift"
-        }, action: :grant_manual, actor: actor(:grant_manual))
+        },
+        action: :grant_manual,
+        actor: actor(:grant_manual)
+      )
 
     Ash.update!(grant, %{reason: "withdrawn", correlation_ref: "gift"},
       action: :revoke,
