@@ -72,13 +72,15 @@ defmodule Kura.Library.GrantChange do
     manual? = cs.action.name == :grant_manual
 
     owner =
-      Ash.Query.filter(
-        Kura.Accounts.User,
+      Kura.Accounts.User
+      |> Ash.Query.filter(
         id == ^id and status == :active and
           (source_site == ^actor.source_site or (^manual? and is_nil(source_site)))
       )
+      |> Ash.Query.select([:id])
+      |> Ash.Query.lock("FOR SHARE")
 
-    if Ash.read_one!(Ash.Query.lock(owner, "FOR SHARE"), authorize?: false),
+    if Ash.read_one!(owner, authorize?: false),
       do: cs,
       else: Changeset.add_error(cs, "invalid owner")
   end
