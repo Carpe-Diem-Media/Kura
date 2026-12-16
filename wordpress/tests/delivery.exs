@@ -72,10 +72,14 @@ defmodule Kura.DeliveryProof do
       )
     end
 
+    # The linked reader predates the first paid order and already knows revision 12.
+    assert {:ok, %{account_id: owner}} =
+             Kura.TestClaim.claim(1, Kura.TestClaim.challenge("linked@example.invalid"), 12)
+
     started = System.monotonic_time(:millisecond)
     Port.command(port, "ready\n")
     deliver(port)
-    assert [%{status: :applied}] = Ash.read!(IntegrationEvent, authorize?: false)
+    assert [%{id: receipt, status: :applied}] = Ash.read!(IntegrationEvent, authorize?: false)
 
     assert ids ==
              Enum.sort(
@@ -88,9 +92,18 @@ defmodule Kura.DeliveryProof do
       "Synthetic order completion through both grants and audit readback: #{System.monotonic_time(:millisecond) - started} ms"
     )
 
+    assert [%{id: ^owner, last_security_revision: 13} = reader] =
+             Ash.read!(Kura.Accounts.User, authorize?: false)
+
     deliver(port)
 
-    assert [%{status: :active, store_disabled: true, last_security_revision: 2}] =
+    assert %{email: contact, display_name: "Changed", last_security_revision: 14} =
+             Ash.get!(Kura.Accounts.User, reader.id, authorize?: false)
+
+    assert to_string(contact) == "changed@example.invalid"
+    deliver(port)
+
+    assert [%{status: :active, store_disabled: true, last_security_revision: 15}] =
              Ash.read!(Kura.Accounts.User, authorize?: false)
 
     assert [%{status: :active}, %{status: :active}] =
@@ -104,6 +117,19 @@ defmodule Kura.DeliveryProof do
     # The subsequent full refund must not revoke either grant twice.
     deliver(port)
     assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) == 4
+
+    for revision <- [16, 18] do
+      deliver(port)
+
+      assert %{store_disabled: false, last_security_revision: ^revision} =
+               Ash.get!(Kura.Accounts.User, reader.id, authorize?: false)
+    end
+
+    assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) == 4
+    assert %{status: :applied} = Ash.get!(IntegrationEvent, receipt, authorize?: false)
+
+    assert [%{user_id: ^owner, status: :revoked}, %{user_id: ^owner, status: :revoked}] =
+             Ash.read!(Kura.Library.Entitlement, authorize?: false)
 
     assert_receive {^port, {:exit_status, 0}}, 20_000
   end

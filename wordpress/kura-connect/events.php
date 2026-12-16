@@ -86,8 +86,8 @@ function repair_events(): void {
     update_option('kura_repair_page', count($orders) < 100 ? 1 : $page + 1, false);
 
     $page = max(1, (int) get_option('kura_reader_page', 1));
-    $readers = get_users(['meta_key' => '_kura_reader', 'meta_value' => KURA_SITE, 'fields' => 'ID',
-        'number' => 100, 'paged' => $page, 'orderby' => 'ID', 'order' => 'ASC']);
+    $accounts = account_table();
+    $readers = $wpdb->get_col($wpdb->prepare("SELECT user_id FROM $accounts WHERE tracked=1 ORDER BY user_id LIMIT 100 OFFSET %d", ($page - 1) * 100));
     foreach ($readers as $id) notify_account((int) $id);
     update_option('kura_reader_page', count($readers) < 100 ? 1 : $page + 1, false);
 }
@@ -126,19 +126,6 @@ function notify_order(int $id): void {
     $key = 'kura_order_marker_' . $id;
     if (get_option($key) !== $marker && queue_event('order.changed', $id)) update_option($key, $marker, false);
 }
-function remember_reader(int $id): void {
-    if (event_configured() && get_user_meta($id, '_kura_reader', true) !== KURA_SITE) {
-        update_user_meta($id, '_kura_reader', KURA_SITE);
-    }
-}
-function notify_account(int $id): void {
-    if (!event_configured() || get_user_meta($id, '_kura_reader', true) !== KURA_SITE) return;
-    $user = get_userdata($id);
-    if (!$user) return;
-    $marker = hash('sha256', serialize([$user->user_email, $user->display_name, snapshot_account($id)]));
-    $key = 'kura_account_marker_' . $id;
-    if (get_option($key) !== $marker && queue_event('account.changed', $id)) update_option($key, $marker, false);
-}
 foreach (['woocommerce_payment_complete', 'woocommerce_order_status_changed', 'woocommerce_order_refunded', 'woocommerce_update_order'] as $hook) {
     add_action($hook, static function ($value) {
         try {
@@ -162,36 +149,25 @@ add_action('woocommerce_refund_deleted', static function ($refund_id, $order_id)
         error_log('Kura order notification deferred to repair');
     }
 }, 20, 2);
-foreach (['profile_update', 'deleted_user', 'wp_set_password'] as $hook) {
-    add_action($hook, static function ($first, $second = null) use ($hook) {
-        $id = (int) ($hook === 'wp_set_password' ? $second : $first);
-        notify_account($id);
-    }, 20, 2);
-}
-
 function fixture_enabled(): bool {
-    return function_exists(__NAMESPACE__ . '\\fixture_account')
-        && defined('KURA_TEST_FIXTURE') && KURA_TEST_FIXTURE === true && defined('WP_HTTP_BLOCK_EXTERNAL') && WP_HTTP_BLOCK_EXTERNAL
+    return defined('KURA_TEST_FIXTURE') && KURA_TEST_FIXTURE === true && defined('WP_HTTP_BLOCK_EXTERNAL') && WP_HTTP_BLOCK_EXTERNAL
         && defined('KURA_SITE') && KURA_SITE === 'fixture' && defined('KURA_API_ORIGIN')
         && (KURA_API_ORIGIN === 'https://kura.invalid' || development_fixture())
         && wp_get_environment_type() === 'local';
-}
-function snapshot_account(int $id): ?array {
-    if (!fixture_enabled()) return null;
-    return fixture_account($id);
 }
 function canonical_snapshot(array $event): ?array {
     $id = (int) ($event['wp_user_id'] ?? 0);
     $base = ['source_site' => KURA_SITE, 'type' => $event['type'], 'complete' => true];
     if ($event['type'] === 'account.changed') {
+        global $wpdb;
+        $table = account_table();
+        if (!$wpdb->get_var($wpdb->prepare("SELECT tracked FROM $table WHERE user_id=%d", $id))) return null;
         $account = snapshot_account($id);
         return $account ? $base + ['wp_user_id' => $id, 'account' => $account] : null;
     }
     $order = wc_get_order((int) ($event['wp_order_id'] ?? 0));
     if (!$order) return null;
     $id = $order->get_customer_id();
-    $account = snapshot_account($id);
-    if (!$account) return null;
     $lines = [];
     $manifest = $order->get_meta(SOLD, true, 'edit');
     $remaining = is_array($manifest['lines'] ?? null) ? $manifest['lines'] : null;
@@ -207,9 +183,11 @@ function canonical_snapshot(array $event): ?array {
             'quantity' => $item->get_quantity(), 'state' => $sold['state'], 'revision' => $sold['revision'] ?? null, 'scope_ids' => $sold['scope_ids'] ?? []];
     }
     if ($remaining) return null;
+    $account = snapshot_account($id);
+    if (!$account) return null;
     $refunds = refund_evidence($order);
     if ($refunds === null) return null;
-    if ($order->is_paid() && $order->has_status(['processing', 'completed'])) remember_reader($id);
+    if ($order->is_paid() && $order->has_status(['processing', 'completed']) && !remember_reader($id, $account)) return null;
     return $base + ['wp_order_id' => $order->get_id(), 'wp_user_id' => $id, 'status' => $order->get_status(),
         'paid' => $order->is_paid(), 'refunded' => $refunds['count'] > 0,
         'line_count' => count($lines), 'lines' => $lines, 'refunds' => $refunds, 'account' => $account];

@@ -26,7 +26,6 @@ define('DISABLE_WP_CRON', true);
 define('KURA_SITE', 'fixture');
 define('WP_ENVIRONMENT_TYPE', 'local');
 define('KURA_TEST_FIXTURE', true);
-require_once __DIR__ . '/fixture-authority.php';
 $bridge = !WP_INSTALLING && getenv('KURA_BRIDGE') === '1';
 $config = $bridge ? json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR) : [];
 define('KURA_EVENT_KEY', $config['event_key'] ?? bin2hex(random_bytes(32)));
@@ -38,11 +37,28 @@ define('KURA_ENTITLEMENT_KEY', bin2hex(random_bytes(32)));
 define('KURA_API_ORIGIN', 'https://kura.invalid');
 $table_prefix = 'proof_';
 require ABSPATH . 'wp-settings.php';
+require __DIR__ . '/store-policy.php';
 add_filter('pre_wp_mail', '__return_true');
 if (WP_INSTALLING) {
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     wp_install('Kura proof', 'fixture', 'fixture@example.invalid', false, '', wp_generate_password(32));
+    // Populate the predecessor before Kura has any native account rows or orders.
+    foreach (['linked', 'restricted', 'unknown'] as $name) {
+        $legacy[$name] = wp_create_user($name, wp_generate_password(32), "$name@example.invalid");
+        check(is_int($legacy[$name]), 'legacy user created');
+    }
+    update_option('proof_legacy', $legacy);
     require '/proof/kura-connect/kura-connect.php';
+    // Simulate the reviewed version having initialized one reader before cutover.
+    install_accounts();
+    check(snapshot_account($legacy['restricted'])['security_revision'] === 1, 'version one native row');
+    update_option('kura_accounts_version', 1, false);
+    foreach ([1, ...array_values($legacy)] as $reader) update_user_meta($reader, '_kura_reader', KURA_SITE);
+    foreach ([1, $legacy['linked'], $legacy['restricted']] as $reader) {
+        update_user_meta($reader, '_kura_fixture_revision', 12);
+        update_user_meta($reader, '_kura_fixture_access', $reader === $legacy['restricted'] ? 'disabled' : 'active');
+        if ($reader !== $legacy['linked']) update_user_meta($reader, '_kura_fixture_reactivated', 8);
+    }
     install();
     update_option('woocommerce_custom_orders_table_enabled', 'yes');
     update_option('woocommerce_custom_orders_table_data_sync_enabled', 'no');
@@ -54,6 +70,38 @@ if (WP_INSTALLING) {
 require '/proof/kura-connect/kura-connect.php';
 check(WC_VERSION === '11.3.1' && OrderUtil::custom_orders_table_usage_is_enabled()
     && get_option('woocommerce_custom_orders_table_data_sync_enabled') === 'no', 'HPOS only');
+$legacy = get_option('proof_legacy');
+$linked = $legacy['linked'];
+$restricted = $legacy['restricted'];
+$unknown = $legacy['unknown'];
+$accounts = account_table();
+check(!wc_get_orders(['customer_id' => $linked, 'limit' => 1]), 'linked before any purchase');
+repair_events();
+check(get_option('kura_account_marker_' . $linked) === '13', 'repair includes linked reader without orders');
+check(snapshot_account($linked)['reactivated_at_revision'] === 0, 'no prior reactivation');
+$held = snapshot_account($restricted);
+check($held['security_revision'] === 13 && $held['access'] === 'disabled' && $held['reactivated_at_revision'] === 8, 'native default cannot reinstate');
+wp_update_user(['ID' => $restricted, 'display_name' => 'Still restricted']);
+check(snapshot_account($restricted)['access'] === 'disabled', 'profile change preserves restriction');
+check(snapshot_account($unknown) === null && !remember_reader($unknown)
+    && $wpdb->get_var("SELECT state FROM $accounts WHERE user_id=$unknown") === 'review', 'missing history requires review');
+$prior = $wpdb->get_results("SELECT * FROM $accounts ORDER BY user_id", ARRAY_A);
+install_accounts();
+check($wpdb->get_results("SELECT * FROM $accounts ORDER BY user_id", ARRAY_A) === $prior, 'repeat upgrade preserves all rows');
+// Restore the missing evidence from a known fixture record, then repeat the transition.
+update_user_meta($unknown, '_kura_fixture_revision', 24);
+update_user_meta($unknown, '_kura_fixture_access', 'disabled');
+update_user_meta($unknown, '_kura_fixture_reactivated', 19);
+install_accounts();
+$recovered = snapshot_account($unknown);
+check($recovered['security_revision'] === 25 && $recovered['access'] === 'disabled'
+    && $recovered['reactivated_at_revision'] === 19, 'review recovery preserves restriction and history');
+notify_account($unknown);
+suspend_customer($restricted, true);
+suspend_customer($restricted, false);
+$restored = snapshot_account($restricted);
+check($restored['access'] === 'active' && $restored['reactivated_at_revision'] === $restored['security_revision']
+    && $restored['security_revision'] > $held['security_revision'], 'confirmed reinstatement');
 wp_set_current_user(1);
 wc_load_cart();
 echo "WooCommerce " . WC_VERSION . " HPOS ready\n";
@@ -237,8 +285,6 @@ check(purchase_snapshot(first_item($retry)) === $sold, 'historical bundle surviv
 require __DIR__ . '/delivery.php';
 echo "WooCommerce administration recovery passed.\n";
 
-update_user_meta(1, '_kura_fixture_revision', 1);
-update_user_meta(1, '_kura_fixture_access', 'active');
 $paid = wc_get_order($retry);
 $paid->set_customer_id(1);
 $paid->set_billing_email('fixture@example.invalid');
@@ -287,7 +333,7 @@ deliver_event($event_id);
 check($attempts === [$raw, $raw] && $wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $event_id)) === 'accepted', 'stable retry accepted');
 $event = json_decode($raw, true);
 $snapshot = canonical_snapshot($event);
-check($snapshot['paid'] && $snapshot['account']['security_revision'] === 1
+check($snapshot['paid'] && $snapshot['account']['security_revision'] === 13 && $snapshot['account']['reactivated_at_revision'] === 8
     && $snapshot['lines'][0]['scope_ids'] === $bundle, 'canonical fixture snapshot');
 do_action('rest_api_init');
 $request = new \WP_REST_Request('POST', '/kura/v1/snapshot');
@@ -335,16 +381,12 @@ function bridge_delivery(array $before, $request, string $type): void {
     echo 'BRIDGE ' . wp_json_encode($response->get_data()) . "\n";
 }
 
-// The test authority advances monotonically and records explicit reactivation.
-function fixture_change_account(int $id, string $access): void {
-    $revision = (int) get_user_meta($id, '_kura_fixture_revision', true) + 1;
-    update_user_meta($id, '_kura_fixture_revision', $revision);
-    update_user_meta($id, '_kura_fixture_access', $access);
-    if ($access === 'active') update_user_meta($id, '_kura_fixture_reactivated', $revision);
-    notify_account($id);
-}
 $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
-fixture_change_account(1, 'disabled');
+wp_update_user(['ID' => 1, 'user_email' => 'changed@example.invalid', 'display_name' => 'Changed']);
+if ($bridge) bridge_delivery($before, $request, 'account.changed');
+check(snapshot_account(1)['email'] === 'changed@example.invalid', 'current WordPress contact');
+$before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+suspend_customer(1, true);
 if ($bridge) {
     bridge_delivery($before, $request, 'account.changed');
     // Refund only the Kura line before refunding the remaining order balance.
@@ -380,15 +422,37 @@ if ($bridge) {
     $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
     $paid->update_status('refunded');
     bridge_delivery($before, $request, 'order.changed');
+    $events = $wpdb->get_results('SELECT * FROM ' . event_table() . ' ORDER BY event_id', ARRAY_A);
+    install_accounts();
+    check($wpdb->get_results('SELECT * FROM ' . event_table() . ' ORDER BY event_id', ARRAY_A) === $events,
+        'upgrade preserves accepted notifications and pending work');
 }
-check(snapshot_account(1)['security_revision'] === 2 && snapshot_account(1)['access'] === 'disabled', 'fixture disable revision');
-fixture_change_account(1, 'active');
-check(snapshot_account(1)['security_revision'] === 3 && snapshot_account(1)['reactivated_at_revision'] === 3, 'fixture explicit reactivation revision');
+check(snapshot_account(1)['security_revision'] === 15 && snapshot_account(1)['access'] === 'disabled', 'fixture disable revision');
+$before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+add_filter('kura_store_access', '__return_null', 99);
+check(snapshot_account(1) === null, 'unavailable policy cannot reactivate');
+remove_filter('kura_store_access', '__return_null', 99);
+suspend_customer(1, false);
+if ($bridge) bridge_delivery($before, $request, 'account.changed');
+check(snapshot_account(1)['security_revision'] === 16 && snapshot_account(1)['reactivated_at_revision'] === 16, 'fixture explicit reactivation revision');
 $before = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
 notify_order($retry);
 $after_first = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
 notify_order($retry);
 check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $after_first && $after_first >= $before, 'unchanged order does not bypass retry budget');
+wp_set_password(wp_generate_password(32), 1);
+check(snapshot_account(1)['security_revision'] === 17, 'credential change advances authority');
+$last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
+$before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
+remove_all_actions('wp_set_password');
+wp_set_password(wp_generate_password(32), 1);
+repair_events();
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'repair notices missed credential change');
+repair_events();
+check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'duplicate account repair is idempotent');
+if ($bridge) bridge_delivery($before, $request, 'account.changed');
+echo "WooCommerce credential recovery passed.\n";
+
 $failed_id = queue_event('order.changed', $retry);
 $wpdb->update(event_table(), ['attempts' => 5, 'next_attempt' => 0], ['event_id' => $failed_id]);
 remove_all_filters('pre_http_request');
@@ -405,22 +469,6 @@ $last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
 repair_events();
 check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last, 'repair does not recreate unchanged events');
 echo "WooCommerce repair checks passed.\n";
-
-// This fixture owns the revision independently of the notification hook.
-add_action('wp_set_password', static function ($ignored, $id) {
-    if (get_user_meta($id, '_kura_reader', true) === KURA_SITE) {
-        update_user_meta($id, '_kura_fixture_revision', 1 + (int) get_user_meta($id, '_kura_fixture_revision', true));
-    }
-}, 5, 2);
-wp_set_password(wp_generate_password(32), 1);
-check(snapshot_account(1)['security_revision'] === 4, 'credential change advances authority');
-$last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
-update_user_meta(1, '_kura_fixture_revision', 5);
-repair_events();
-check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'repair notices missed credential change');
-repair_events();
-check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $last + 1, 'duplicate account repair is idempotent');
-echo "WooCommerce credential recovery passed.\n";
 
 // Model a missed purchase hook on a captured order. Repair must discover it
 // without reinterpreting the now-withdrawn offer.
@@ -513,3 +561,20 @@ echo "WooCommerce order reconciliation passed.\n";
 require __DIR__ . '/publications.php';
 require __DIR__ . '/entitlements.php';
 require __DIR__ . '/payments.php';
+
+$customer = wc_create_new_customer('native@example.invalid', 'native', wp_generate_password(32));
+check(is_int($customer), 'WooCommerce customer created');
+wp_update_user(['ID' => $customer, 'display_name' => 'Unlinked']);
+check(!$wpdb->get_var('SELECT COUNT(*) FROM ' . account_table() . ' WHERE user_id=' . $customer), 'unrelated customer ignored');
+remember_reader($customer);
+$sessions = \WP_Session_Tokens::get_instance($customer);
+$token = $sessions->create(time() + 600);
+check(snapshot_account($customer)['security_revision'] === 2, 'native session created');
+$sessions->destroy($token);
+check(snapshot_account($customer)['security_revision'] === 3, 'native session removed');
+require_once ABSPATH . 'wp-admin/includes/user.php';
+check(wp_delete_user($customer), 'native deletion');
+$deleted = snapshot_account($customer);
+check($deleted['access'] === 'disabled' && $deleted['security_revision'] > 3 && $deleted['email'] === '', 'deleted reader restricted');
+repair_events();
+check(snapshot_account($customer) === $deleted && snapshot_account(999999) === null, 'durable deletion and unknown source');

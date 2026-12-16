@@ -24,7 +24,6 @@ define('KURA_SITE', 'fixture');
 define('WP_ENVIRONMENT_TYPE', 'local');
 define('KURA_TEST_FIXTURE', true);
 define('KURA_API_ORIGIN', 'https://kura.invalid');
-require __DIR__ . '/fixture-authority.php';
 define('KURA_WP_ORIGIN', 'https://wp.invalid');
 if (!isset($argv[1])) {
     $start = json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR);
@@ -32,6 +31,7 @@ if (!isset($argv[1])) {
 define('KURA_IDENTITY_KEY', getenv('PROOF_KEY') ?: $start['key']);
 $table_prefix = 'proof_';
 require ABSPATH . 'wp-settings.php';
+require __DIR__ . '/store-policy.php';
 
 add_filter('pre_wp_mail', '__return_true');
 
@@ -97,19 +97,18 @@ function fresh_browser() {
     check(wp_validate_auth_cookie('', 'logged_in') === 1, 'fresh browser cookie');
 }
 fresh_browser();
+add_filter('kura_store_access', '__return_null', 99);
 check(issue($email) === null, 'missing canonical access');
-update_user_meta(1, '_kura_fixture_revision', 1);
-update_user_meta(1, '_kura_fixture_access', 'active');
+remove_filter('kura_store_access', '__return_null', 99);
 $pending = ['code'=>issue($email), 'email'=>$email, 'time'=>time()];
 check(!empty($pending['code']), 'claim before restriction');
 // No account event has been delivered. The browser session remains valid.
-update_user_meta(1, '_kura_fixture_access', 'disabled');
-update_user_meta(1, '_kura_fixture_revision', 2);
+suspend_customer(1, true);
+check(is_wp_error(wp_authenticate('fixture', $password)), 'native store login denied');
 check(issue($email) === null, 'disabled store cannot issue');
 check(redeem($pending)->get_status() === 401, 'disabled store cannot redeem');
-update_user_meta(1, '_kura_fixture_access', 'active');
-update_user_meta(1, '_kura_fixture_revision', 3);
-update_user_meta(1, '_kura_fixture_reactivated', 3);
+suspend_customer(1, false);
+check(wp_authenticate('fixture', $password) instanceof \WP_User, 'native store login restored');
 check(redeem($pending)->get_status() === 401, 'reactivation cannot revive an old claim');
 invalidate(1);
 
@@ -141,7 +140,7 @@ foreach (['email'=>'wrong@example.invalid', 'time'=>1, 'code'=>encode(random_byt
     check(redeem([$key=>$value]+$input)->get_status() === 401, "wrong $key");
 }
 $input['email'] = ' READER@EXAMPLE.INVALID ';
-check(redeem($input)->get_data() === ['site'=>'fixture','user_id'=>1], 'verified subject');
+check(redeem($input)->get_data() === ['site'=>'fixture','user_id'=>1,'account'=>snapshot_account(1)], 'verified subject');
 check(redeem($input)->get_status() === 401, 'replay');
 $input['code'] = issue($email);
 $table = table();

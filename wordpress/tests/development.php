@@ -29,7 +29,6 @@ $_SERVER['HTTPS'] = 'on';
 $table_prefix = 'proof_';
 require ABSPATH . 'wp-settings.php';
 add_filter('pre_wp_mail', '__return_true');
-require __DIR__ . '/fixture-authority.php';
 require __DIR__ . '/../kura-connect/kura-connect.php';
 $enabled = $case === 'enabled';
 if (configured() !== $enabled || event_configured() !== $enabled) {

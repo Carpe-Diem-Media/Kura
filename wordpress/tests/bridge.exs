@@ -38,8 +38,15 @@ defmodule Kura.WordpressProof do
       Req.Test.json(conn, receive_json(port))
     end)
 
-    assert {:ok, %Kura.Accounts.VerifiedEvent{wp_user_id: 1}} =
-             Wordpress.redeem(code, email)
+    params = Kura.TestClaim.challenge(email)
+
+    assert {:ok, %{account_id: id}} =
+             Kura.Accounts.Native.verify(Map.put(params, "store_claim", code))
+
+    assert %{wp_user_id: 1, last_security_revision: 3, email: contact} =
+             Ash.get!(Kura.Accounts.User, id, authorize?: false)
+
+    assert to_string(contact) == "fixture@example.invalid"
 
     assert_receive {^port, {:data, {:eol, "WordPress proof passed." <> result}}}, 15_000
     IO.puts(result)

@@ -169,7 +169,17 @@ The isolated HPOS fixture runs the 03B checks, persists an order notification an
 
 The isolated WooCommerce fixture exercises the Kura integration page with the `kura_manage_integration` capability and a separate random operator key. Load an order ID to inspect exhausted deliveries and the last 20 backend receipts. Reconcile requests a fresh read. Replay requires a terminal receipt ID and creates a linked receipt. Owner correction moves all grants on the order to the verified WordPress owner. For Restore, enter the original WooCommerce order item ID. After verification, Kura restores revoked grants and clears blocks only on that line. If the line was withheld before delivery, Kura queues a fresh receipt and rechecks eligibility before granting access. Record a reason for each change. Check the order and receipt history before repeating an unconfirmed action.
 
-The isolated fixture supplies separate signing keys and synthetic account history. Production delivery remains disabled. Production account authority and seamless ownership linking remain separate work.
+### KURA-03I customer synchronization
+
+Run both the claim and delivery proofs above. The claim proof verifies a native WordPress login, a restriction and reinstatement, then enrolls the same store identity through Kura OTP. The delivery proof updates the WordPress contact, restricts and reinstates the buyer, and repairs a missed password hook. It checks the original reader and refund history in DevCore TEST. The fixture also creates a WooCommerce customer and checks session changes and deletion.
+
+The plugin tracks claimed readers and buyers of protected items. It stores a local change fingerprint and revision history in the site’s prefixed `kura_accounts` table. Preserve this table across upgrades. Only the profile, eligibility and revision fields cross the account boundary. See [Technical §5.3](docs/KURA-TECH-SPEC-v0.3.0.md) for site policy requirements. Production redemption and delivery remain disabled.
+
+#### Upgrade an isolated predecessor fixture
+
+Pause fixture traffic and preserve its WordPress data before upgrading. On activation or the next initialization, version 2 imports only this fixture’s `_kura_reader` markers, including links without purchases. The first native observation advances the predecessor revision once. Repeating installation preserves native progress. Run the delivery proof above to exercise this transition.
+
+Inspect `user_id` and `state` in the prefixed `kura_accounts` table. A `held` reader remains restricted until the store explicitly reports an access change for that ID and confirms eligibility. A `review` row cannot supply a snapshot. Compare the site and ID with the original fixture backup, Kura’s recorded revision and integration receipts. Restore only verified predecessor metadata for that ID in the isolated fixture. Repeat plugin activation and run the scheduled repair. Verify the same UUID, a newer revision and unchanged grant and refund history before resuming. If the source cannot establish the history, leave the row in review. Never lower Kura’s revision or import fixture metadata into production.
 
 ## KURA-03E publication administration
 
@@ -206,11 +216,11 @@ devcore-project run test -- bash -c 'cd backend && mix test test/library_test.ex
 
 ## Isolated Android acceptance build
 
-The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing and trusted TLS. Never point it at a production site. The test helper in `wordpress/tests/fixture-authority.php` supplies synthetic account and settlement evidence only for the isolated fixture. Do not install it as part of the plugin.
+The KURA-04D transport is off by default. Keep the fixture disconnected until the owner approves its routing and trusted TLS. Never point it at a production site. WooCommerce supplies order and refund evidence. The isolated tests use native WordPress records and a test-only login policy in `wordpress/tests/store-policy.php`. Keep that policy out of the deployed plugin.
 
 Use site `fixture` (WordPress `KURA_SITE`, Phoenix `WORDPRESS_SITE_ID`). Set both servers' `KURA_WP_ORIGIN` to `https://kura-04d-wp.voelgoed.co.za`. Set WordPress `KURA_API_ORIGIN` to `https://kura-04d-api.voelgoed.co.za`. Give the servers distinct shared random keys of at least 32 bytes each for `KURA_IDENTITY_KEY`, `KURA_MAPPING_KEY`, `KURA_EVENT_KEY` and `KURA_SNAPSHOT_KEY`. Keep the offline signing seed on Phoenix. Use only the corresponding public key in Flutter.
 
-After approval, opt in with the Phoenix DEV process variable `KURA_04D=true` and the WordPress boolean constant `KURA_04D`. WordPress also requires the exact home URL, local environment, `KURA_TEST_FIXTURE`, blocked external HTTP with narrowly permitted fixture traffic and the synthetic authority functions. Keep outbound mail, payments and third-party webhooks disabled. Use the existing notification and snapshot endpoints. The production build has no development snapshot authority.
+After approval, opt in with the Phoenix DEV process variable `KURA_04D=true` and the WordPress boolean constant `KURA_04D`. WordPress also requires the exact home URL, local environment, `KURA_TEST_FIXTURE`, blocked external HTTP with narrowly permitted fixture traffic and an explicit store access policy. Keep outbound mail, payments and third-party webhooks disabled. Use the existing notification and snapshot endpoints. The production build has no development snapshot authority.
 
 From `app/`, use the pinned Flutter SDK for an authorized synthetic acceptance build. The app needs only the trusted API origin and public verification key.
 

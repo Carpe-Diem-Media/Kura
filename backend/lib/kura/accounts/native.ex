@@ -163,28 +163,28 @@ defmodule Kura.Accounts.Native do
   defp owner(login, nil), do: {:ok, lock_user(login.user_id)}
 
   defp owner(login, code) do
-    with {:ok, actor} <- Wordpress.redeem(code, to_string(login.email)) do
-      claim(actor, login.user_id)
+    with {:ok, actor, account} <- Wordpress.redeem(code, to_string(login.email)) do
+      claim(actor, account, login.user_id)
     end
   end
 
   # Commerce registration takes this same lock, including when no user exists yet.
-  defp claim(%VerifiedEvent{action: :register_verified} = actor, native_id) do
+  defp claim(%VerifiedEvent{action: :register_verified} = actor, account, native_id) do
     Repo.query!("SELECT pg_advisory_xact_lock($1::bigint)", [actor.wp_user_id])
 
     with {:ok, imported} <-
            Ash.read_one(User, action: :for_session, actor: %{actor | action: :for_session}) do
       case {imported, native_id && lock_user(native_id)} do
         {nil, nil} ->
-          Kura.Integrations.Apply.register(actor)
+          Kura.Integrations.Apply.register(actor, account)
 
         {nil, %User{wp_user_id: nil, status: :active} = user} ->
-          Kura.Integrations.Apply.register(actor, nil, user)
+          Kura.Integrations.Apply.register(actor, account, user)
 
         {%User{status: :active, store_disabled: false} = user, nil} ->
           if Ash.exists?(Ash.Query.filter(Login, user_id == ^user.id), authorize?: false),
             do: :error,
-            else: {:ok, user}
+            else: Kura.Integrations.Apply.apply_account(user, account, actor.source_site, true)
 
         _ ->
           :error

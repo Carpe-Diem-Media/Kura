@@ -21,13 +21,15 @@ defmodule Kura.Accounts.Wordpress do
            connect_options: [timeout: 2000],
            finch: [pool_timeout: 1000, request_timeout: 5000]
          ],
-         {:ok, %{status: 200, body: %{"site" => ^site, "user_id" => id}}}
+         {:ok, %{status: 200, body: %{"site" => ^site, "user_id" => id, "account" => account}}}
          when is_integer(id) and id in 1..9_223_372_036_854_775_807 <-
            Req.post(
              origin <> "/wp-json/kura/v1/redeem",
              opts ++ Application.get_env(:kura, :identity_http, [])
-           ) do
-      {:ok, %VerifiedEvent{source_site: site, wp_user_id: id, action: :register_verified}}
+           ),
+         {:ok, %{"access" => "active"}} <- Kura.Integrations.Apply.account(account, id) do
+      {:ok, %VerifiedEvent{source_site: site, wp_user_id: id, action: :register_verified},
+       account}
     else
       _ -> :error
     end

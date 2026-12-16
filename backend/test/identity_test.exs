@@ -110,7 +110,9 @@ defmodule Kura.IdentityTest do
   end
 
   test "changing email needs the live bearer and both paired proofs, preserves UUID and revokes old sessions" do
-    %{"access_token" => token, "account_id" => id} = login()
+    %{"access_token" => token, "account_id" => id} =
+      json_response(claim(@email, %{site: "fixture", user_id: 7}), 200)
+
     other = login("taken@example.invalid")
     assert json_response(email_api(token, "request", %{email: "TAKEN@example.invalid"}), 401)
     email = "new@example.invalid"
@@ -130,7 +132,8 @@ defmodule Kura.IdentityTest do
              json_response(email_api(token, "verify", params), 200)
 
     assert :error = Session.authenticate(token)
-    assert {:ok, _} = Session.authenticate(fresh)
+    assert {:ok, %{wp_user_id: 7, email: contact}} = Session.authenticate(fresh)
+    assert to_string(contact) == "reader@example.test"
     assert login(email)["account_id"] == id
     refute login()["account_id"] == id
   end
@@ -147,7 +150,11 @@ defmodule Kura.IdentityTest do
              ]
 
       assert Map.delete(Jason.decode!(body), "time") == %{"code" => proof, "email" => email}
-      Req.Test.json(conn, response)
+
+      Req.Test.json(
+        conn,
+        Map.put_new(response, :account, Kura.TestClaim.account(response.user_id))
+      )
     end)
 
     api("otp/verify", %{email: email, otp: code(email), store_claim: proof})
@@ -170,6 +177,24 @@ defmodule Kura.IdentityTest do
 
     assert json_response(claim("collision@example.invalid", response), 401)
     assert login("verified@example.invalid")["account_id"] == imported.id
+  end
+
+  test "claim redemption requires a matching active account snapshot" do
+    account = Kura.TestClaim.account(7)
+
+    for {invalid, index} <-
+          Enum.with_index([nil, %{account | wp_user_id: 8}, %{account | access: "disabled"}]) do
+      assert json_response(
+               claim("invalid#{index}@example.invalid", %{
+                 site: "fixture",
+                 user_id: 7,
+                 account: invalid
+               }),
+               401
+             )
+    end
+
+    assert Ash.read!(User, authorize?: false) == []
   end
 
   test "only a valid site and ID can attach an unused store identity to a native reader" do
