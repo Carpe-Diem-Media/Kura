@@ -104,20 +104,20 @@ defmodule Kura.Integrations.Apply do
       snapshot["paid"] == true
   end
 
-  defp account(
-         %{
-           "wp_user_id" => id,
-           "email" => email,
-           "display_name" => name,
-           "security_revision" => revision,
-           "access" => access,
-           "reactivated_at_revision" => reactivated
-         } = account,
-         id
-       )
-       when is_integer(revision) and revision > 0 and revision <= 9_223_372_036_854_775_807 and
-              is_integer(reactivated) and reactivated >= 0 and reactivated <= revision and
-              access in ["active", "disabled"] do
+  def account(
+        %{
+          "wp_user_id" => id,
+          "email" => email,
+          "display_name" => name,
+          "security_revision" => revision,
+          "access" => access,
+          "reactivated_at_revision" => reactivated
+        } = account,
+        id
+      )
+      when is_integer(revision) and revision > 0 and revision <= 9_223_372_036_854_775_807 and
+             is_integer(reactivated) and reactivated >= 0 and reactivated <= revision and
+             access in ["active", "disabled"] and (access == "active" or reactivated < revision) do
     if positive?(id) and is_binary(email) and is_binary(name) do
       {:ok, account}
     else
@@ -125,7 +125,7 @@ defmodule Kura.Integrations.Apply do
     end
   end
 
-  defp account(_, _), do: {:error, :invalid_account}
+  def account(_, _), do: {:error, :invalid_account}
 
   defp sync_reader(site, account, account_event?) do
     id = account["wp_user_id"]
@@ -152,14 +152,14 @@ defmodule Kura.Integrations.Apply do
 
   # Both callers hold the registration lock. An earlier account notification
   # may already be terminal, so use it to read current state without replaying it.
-  def register(%VerifiedEvent{action: :register_verified} = actor, purchase \\ nil, native \\ nil) do
+  def register(%VerifiedEvent{action: :register_verified} = actor, evidence, native \\ nil) do
     prior =
       IntegrationEvent
       |> Ash.Query.filter(source_site == ^actor.source_site and wp_user_id == ^actor.wp_user_id)
       |> Ash.Query.limit(1)
       |> Ash.read_one!(authorize?: false)
 
-    with {:ok, current} <- enrollment_account(prior, purchase),
+    with {:ok, current} <- enrollment_account(prior, evidence),
          {:ok, attrs} <- enrollment_attributes(current) do
       if native do
         Ash.update(native, attrs, action: :claim_store, actor: %{actor | action: :claim_store})
@@ -169,18 +169,17 @@ defmodule Kura.Integrations.Apply do
     end
   end
 
-  defp enrollment_account(nil, purchase), do: {:ok, purchase}
+  defp enrollment_account(nil, evidence), do: {:ok, evidence}
 
-  defp enrollment_account(prior, purchase) do
+  defp enrollment_account(prior, evidence) do
     with {:ok, snapshot} <- Snapshot.fetch(prior),
          {:ok, current} <- account(snapshot["account"], prior.wp_user_id) do
-      if purchase && current["security_revision"] < purchase["security_revision"],
+      if current["security_revision"] < evidence["security_revision"],
         do: {:retry, :stale_account},
         else: {:ok, current}
     end
   end
 
-  defp enrollment_attributes(nil), do: {:ok, %{}}
   defp enrollment_attributes(%{"access" => "disabled"}), do: {:error, :account_inactive}
 
   defp enrollment_attributes(account) do
@@ -192,7 +191,7 @@ defmodule Kura.Integrations.Apply do
      }}
   end
 
-  defp apply_account(user, account, site, account_event?) do
+  def apply_account(user, account, site, account_event?) do
     revision = account["security_revision"]
     previous = user.last_security_revision
 

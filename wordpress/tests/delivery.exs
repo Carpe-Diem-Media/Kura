@@ -88,9 +88,16 @@ defmodule Kura.DeliveryProof do
       "Synthetic order completion through both grants and audit readback: #{System.monotonic_time(:millisecond) - started} ms"
     )
 
+    [reader] = Ash.read!(Kura.Accounts.User, authorize?: false)
     deliver(port)
 
-    assert [%{status: :active, store_disabled: true, last_security_revision: 2}] =
+    assert %{email: contact, display_name: "Changed", last_security_revision: 2} =
+             Ash.get!(Kura.Accounts.User, reader.id, authorize?: false)
+
+    assert to_string(contact) == "changed@example.invalid"
+    deliver(port)
+
+    assert [%{status: :active, store_disabled: true, last_security_revision: 3}] =
              Ash.read!(Kura.Accounts.User, authorize?: false)
 
     assert [%{status: :active}, %{status: :active}] =
@@ -105,6 +112,14 @@ defmodule Kura.DeliveryProof do
     deliver(port)
     assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) == 4
 
+    for revision <- [4, 6] do
+      deliver(port)
+
+      assert %{store_disabled: false, last_security_revision: ^revision} =
+               Ash.get!(Kura.Accounts.User, reader.id, authorize?: false)
+    end
+
+    assert length(Ash.read!(Kura.Library.EntitlementChange, authorize?: false)) == 4
     assert_receive {^port, {:exit_status, 0}}, 20_000
   end
 

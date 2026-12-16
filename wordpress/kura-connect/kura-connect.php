@@ -13,6 +13,7 @@ require_once __DIR__ . '/delivery.php';
 require_once __DIR__ . '/purchases.php';
 require_once __DIR__ . '/checkout.php';
 require_once __DIR__ . '/refunds.php';
+require_once __DIR__ . '/accounts.php';
 require_once __DIR__ . '/events.php';
 require_once __DIR__ . '/admin.php';
 require_once __DIR__ . '/publications.php';
@@ -33,6 +34,7 @@ function install(): void {
     global $wpdb;
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     install_offers();
+    if (fixture_enabled()) install_accounts();
     if (event_configured()) install_events();
     $table = table();
     dbDelta("CREATE TABLE $table (
@@ -73,10 +75,9 @@ function sign(string $purpose, string $data): string {
     return encode(hash_hmac('sha256', "$purpose.$data", KURA_IDENTITY_KEY, true));
 }
 
-function binding(string $email, \WP_User $user, string $sessions): ?string {
+function binding(string $email, \WP_User $user, string $sessions, ?array $account): ?string {
     // Account notifications can lag behind the store. A later reactivation
     // must not make a claim from an earlier security revision usable again.
-    $account = snapshot_account($user->ID);
     $revision = $account['security_revision'] ?? null;
     if (($account['wp_user_id'] ?? null) !== $user->ID || ($account['access'] ?? null) !== 'active'
         || !is_int($revision) || $revision < 1) {
@@ -107,7 +108,7 @@ function issue(string $email): ?string {
         return null;
     }
     $snapshot = hash('sha256', maybe_serialize($sessions));
-    $binding = binding($email, $user, $snapshot);
+    $binding = binding($email, $user, $snapshot, snapshot_account($user->ID));
     if ($binding === null) return null;
     $code = encode(random_bytes(32));
     $table = table();
@@ -155,7 +156,7 @@ function authorize(): void {
 }
 add_action('admin_post_kura_authorize', __NAMESPACE__ . '\\authorize');
 
-function consume(array $input): ?int {
+function consume(array $input): ?array {
     global $wpdb;
     $code = $input['code'] ?? null;
     $email = $input['email'] ?? null;
@@ -176,21 +177,23 @@ function consume(array $input): ?int {
     if (!$user) {
         return null;
     }
-    $binding = binding($email, $user, $candidate->snapshot);
+    $account = snapshot_account((int) $id);
+    $binding = binding($email, $user, $candidate->snapshot, $account);
     if ($binding === null) return null;
+    $accounts = account_table();
     // The read only identifies a candidate. Recheck current credentials and
     // expiry in the winning statement, even if WP's user cache was stale.
     $count = $wpdb->query($wpdb->prepare(
         "DELETE c FROM $table c JOIN $wpdb->users u ON u.ID=c.user_id
+         JOIN $accounts a ON a.user_id=c.user_id AND a.revision=%d AND a.state='active'
          JOIN $wpdb->usermeta m ON m.user_id=c.user_id
          WHERE m.meta_key='session_tokens' AND SHA2(m.meta_value,256)=%s
          AND c.digest=UNHEX(%s) AND c.binding=UNHEX(%s) AND c.user_id=%d
          AND c.expires>UNIX_TIMESTAMP() AND u.user_status=0 AND SHA2(u.user_pass,256)=%s",
-        $candidate->snapshot, $digest, $binding, $id, hash('sha256', $user->user_pass)
+        $account['security_revision'], $candidate->snapshot, $digest, $binding, $id, hash('sha256', $user->user_pass)
     ));
     if ($count !== 1) return null;
-    remember_reader((int) $id);
-    return (int) $id;
+    return remember_reader((int) $id, $account) ? $account : null;
 }
 
 function invalidate(int $id): void {
@@ -221,9 +224,9 @@ add_action('rest_api_init', static function () {
         },
         'callback' => static function (\WP_REST_Request $request) {
             $params = json_decode($request->get_body(), true);
-            $id = is_array($params) ? consume($params) : null;
-            return new \WP_REST_Response($id ? ['site' => KURA_SITE, 'user_id' => $id] : ['error' => 'denied'],
-                $id ? 200 : 401, ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
+            $account = is_array($params) ? consume($params) : null;
+            return new \WP_REST_Response($account ? ['site' => KURA_SITE, 'user_id' => $account['wp_user_id'], 'account' => $account] : ['error' => 'denied'],
+                $account ? 200 : 401, ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
         },
     ]);
 });

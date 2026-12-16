@@ -200,6 +200,8 @@ Do not build future phases while the current vertical slice has a release-blocki
 
 Kura owns reader authentication. WordPress and WooCommerce retain commerce authority. A verified one-time store claim links a signed-in store account to a verified native login; matching an imported contact email alone never signs in or links an account. An unclaimed imported reader UUID can be activated by a fresh login, or an unlinked native UUID can claim an unused store identity. Distinct existing UUIDs are an exception for review, never silently merged.
 
+A purchase before sign-in reserves the reader UUID for the verified store owner. A linked reader receives later purchases on the same UUID. Changing a store contact address leaves the Kura login unchanged. Changing a verified Kura address leaves store ownership unchanged. Store restriction or deletion blocks new claims and grants while preserving existing rights and Kura sessions. Confirmed refunds still remove the affected purchase rights.
+
 Dry runs must be repeatable and reconcile eligible purchases, source identity, refunds and independent grants against source evidence. Record unresolved guests, missing mappings, identity conflicts and uncertain refunds as explicit exceptions. Preserve original purchase identities and other valid grants. Review exceptions and rollback before any production activation or migration. This specification does not authorize execution.
 
 ## 8. Open decisions and limitations

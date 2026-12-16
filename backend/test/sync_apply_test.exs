@@ -72,7 +72,7 @@ defmodule Kura.SyncApplyTest do
     }
   end
 
-  defp scope do
+  defp scope(product \\ 20) do
     draft =
       Ash.create!(Publication, %{title: "Fixture"},
         action: :create_draft,
@@ -91,7 +91,7 @@ defmodule Kura.SyncApplyTest do
         %{
           scope_id: scope.id,
           version: 1,
-          object_key: "fixture/book",
+          object_key: "fixture/book/#{product}",
           mime_type: "application/pdf",
           size_bytes: 1
         },
@@ -109,7 +109,7 @@ defmodule Kura.SyncApplyTest do
       MappingRevision,
       %{
         source_site: "fixture",
-        wp_product_id: 20,
+        wp_product_id: product,
         wp_variation_id: 0,
         revision: 1,
         scope_ids: [scope.id],
@@ -268,7 +268,7 @@ defmodule Kura.SyncApplyTest do
     assert audit == Repo.query!("SELECT * FROM entitlement_changes ORDER BY id").rows
 
     assert {:ok, %{account_id: ^active}} =
-             TestClaim.claim(18, TestClaim.challenge("active@example.invalid"))
+             TestClaim.claim(18, TestClaim.challenge("active@example.invalid"), 2)
 
     assert :error = TestClaim.claim(19, TestClaim.challenge("ambiguous@example.invalid"))
     assert :error = Session.authenticate(old)
@@ -290,7 +290,9 @@ defmodule Kura.SyncApplyTest do
     assert event("account.changed", 17, %{"complete" => true, "account" => reactivated}).status ==
              :applied
 
-    assert {:ok, %{account_id: ^owner, access_token: token}} = TestClaim.claim(17)
+    assert {:ok, %{account_id: ^owner, access_token: token}} =
+             TestClaim.claim(17, TestClaim.challenge("owner@example.invalid"), 3)
+
     assert {:ok, %{id: ^owner, last_security_revision: 3} = user} = Session.authenticate(token)
     assert :error = Session.authenticate(old)
     assert [["revocation"]] = Repo.query!("SELECT purpose FROM tokens WHERE jti = $1", [jti]).rows
@@ -904,15 +906,33 @@ defmodule Kura.SyncApplyTest do
     assert Ash.get!(User, owner, authorize?: false).wp_user_id == 17
   end
 
-  test "a signed-in owner at revision zero can receive an eligible purchase" do
+  test "an existing revision-zero reader can receive the first verified purchase" do
+    actor = %VerifiedEvent{source_site: "fixture", wp_user_id: 17, action: :register_verified}
+
+    %{id: id, last_security_revision: 0} =
+      Ash.create!(User, %{}, action: :register_verified, actor: actor)
+
+    assert event("order.changed", 42, order(scope())).status == :applied
+    assert [%{user_id: ^id}] = Ash.read!(Entitlement, authorize?: false)
+    assert Ash.get!(User, id, authorize?: false).last_security_revision == 1
+  end
+
+  test "a verified owner keeps the same UUID across subsequent purchases" do
     id = scope()
     {:ok, %{access_token: old_token}} = TestClaim.claim(17)
     {:ok, user} = Session.authenticate(old_token)
+    assert user.last_security_revision == 1
+    assert to_string(user.email) == "reader@example.test"
     assert event("order.changed", 42, order(id)).status == :applied
     assert Ash.get!(User, user.id, authorize?: false).last_security_revision == 1
     assert {:ok, _} = Session.authenticate(old_token)
     assert [%{user_id: user_id}] = Ash.read!(Entitlement, authorize?: false)
     assert user_id == user.id
+    second = put_in(order(scope(21)), ["lines", Access.at(0), "product"], 21)
+    assert event("order.changed", 43, second).status == :applied
+
+    assert [^user_id, ^user_id] =
+             Enum.map(Ash.read!(Entitlement, authorize?: false), & &1.user_id)
   end
 
   test "refunds, cancelled orders and guests cannot create users" do
@@ -972,6 +992,14 @@ defmodule Kura.SyncApplyTest do
 
     assert event("account.changed", 17, %{"complete" => true, "account" => account()}).status ==
              :rejected
+
+    assert event("account.changed", 17, %{"complete" => true, "account" => profile}).status ==
+             :applied
+
+    contradictory = Map.put(profile, "access", "disabled")
+
+    assert %{status: :rejected, last_error_code: "inconsistent_account"} =
+             event("account.changed", 17, %{"complete" => true, "account" => contradictory})
 
     assert Ash.get!(User, user.id, authorize?: false).display_name == "Updated"
   end
