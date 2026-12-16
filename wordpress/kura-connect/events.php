@@ -111,8 +111,7 @@ function notify_order(int $id): void {
     $order = wc_get_order($id);
     if (!$order) return;
     if (!eligible_order($order) && get_option('kura_order_marker_' . $id, false) === false) return;
-    $synthetic = $order->get_payment_method() === '' && fixture_settled($order);
-    if ($order->get_customer_id() && $order->is_paid() && $synthetic) {
+    if ($order->get_customer_id() && $order->is_paid() && $order->has_status(['processing', 'completed'])) {
         remember_reader($order->get_customer_id());
     }
     $lines = [];
@@ -122,8 +121,7 @@ function notify_order(int $id): void {
     }
     $refunds = refund_evidence($order);
     if ($refunds === null) return;
-    $marker = hash('sha256', serialize([$synthetic, $order->get_payment_method(), $order->get_transaction_id(),
-        $order->get_meta(PAYFAST_RECEIPT), $order->get_meta('_paystack_txn_ref'), $order->get_meta('_payflex_order_id'),
+    $marker = hash('sha256', serialize([$order->is_paid(),
         $order->get_status(), $order->get_customer_id(), $order->get_date_paid()?->getTimestamp(), $refunds, $lines]));
     $key = 'kura_order_marker_' . $id;
     if (get_option($key) !== $marker && queue_event('order.changed', $id)) update_option($key, $marker, false);
@@ -172,7 +170,7 @@ foreach (['profile_update', 'deleted_user', 'wp_set_password'] as $hook) {
 }
 
 function fixture_enabled(): bool {
-    return function_exists(__NAMESPACE__ . '\\fixture_settled') && function_exists(__NAMESPACE__ . '\\fixture_account')
+    return function_exists(__NAMESPACE__ . '\\fixture_account')
         && defined('KURA_TEST_FIXTURE') && KURA_TEST_FIXTURE === true && defined('WP_HTTP_BLOCK_EXTERNAL') && WP_HTTP_BLOCK_EXTERNAL
         && defined('KURA_SITE') && KURA_SITE === 'fixture' && defined('KURA_API_ORIGIN')
         && (KURA_API_ORIGIN === 'https://kura.invalid' || development_fixture())
@@ -211,13 +209,9 @@ function canonical_snapshot(array $event): ?array {
     if ($remaining) return null;
     $refunds = refund_evidence($order);
     if ($refunds === null) return null;
-    $settled = settled_order($order);
-    // A provider outage must not suppress independently confirmed refunds.
-    if ($settled === null && !$refunds['count']) return null;
-    $settled ??= false;
-    if ($settled) remember_reader($id);
+    if ($order->is_paid() && $order->has_status(['processing', 'completed'])) remember_reader($id);
     return $base + ['wp_order_id' => $order->get_id(), 'wp_user_id' => $id, 'status' => $order->get_status(),
-        'paid' => $order->is_paid(), 'refunded' => $refunds['count'] > 0, 'settled' => $settled,
+        'paid' => $order->is_paid(), 'refunded' => $refunds['count'] > 0,
         'line_count' => count($lines), 'lines' => $lines, 'refunds' => $refunds, 'account' => $account];
 }
 function valid_event(array $event): bool {

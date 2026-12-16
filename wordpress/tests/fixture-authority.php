@@ -11,6 +11,3 @@ function fixture_account(int $id): ?array {
         'access' => get_user_meta($id, '_kura_fixture_access', true),
         'reactivated_at_revision' => (int) get_user_meta($id, '_kura_fixture_reactivated', true)];
 }
-function fixture_settled($order): bool {
-    return $order->get_meta('_kura_fixture_settlement') === 'verified';
-}

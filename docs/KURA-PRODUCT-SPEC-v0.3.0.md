@@ -87,9 +87,9 @@ A proposed feature outside scope requires a concrete customer or operational nee
 
 No browser return URL, customer-provided order number or order confirmation page alone may grant access.
 
-A protected title in any format requires an authenticated customer for the entire order, including mixed carts and payment retries. Permit PayFast, Paystack and merchant-approved Payflex digital purchases. Reject guest checkout, manual EFT and equivalent transfers. A bank payment confirmed automatically by an approved provider follows the same verification rules as other provider payments. Ordinary purchases keep their existing checkout options.
+A protected title requires an authenticated order owner for the entire order, including mixed carts and payment retries. The website enforces payment policy, including the exclusion of manual EFT for protected purchases. Kura uses WooCommerce as the commercial authority and never contacts payment providers.
 
-Deliver only after merchant-side confirmation of the exact order, transaction, positive amount and currency. Payflex approval must cover digital delivery. Consumer instalment completion and merchant payout are separate from approval. Free orders, chargebacks and uncertain reversals require review. Kura does not collect or refund money.
+Deliver the original purchased scopes only for a paid Processing or Completed order with a positive total, verified active ownership and no unresolved restrictions. Confirmed full or line refunds revoke only the affected purchase rights. Review uncertain reversals. Kura does not collect or refund money.
 
 ### 3.2 Existing customers and historical guest orders
 

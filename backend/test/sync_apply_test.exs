@@ -49,7 +49,6 @@ defmodule Kura.SyncApplyTest do
       "account" => account(),
       "status" => "completed",
       "paid" => true,
-      "settled" => true,
       "refunded" => false,
       "refunds" => %{
         "complete" => true,
@@ -644,7 +643,6 @@ defmodule Kura.SyncApplyTest do
       refund(order(id))
       |> Map.put("status", "refunded")
       |> Map.put("paid", false)
-      |> Map.put("settled", false)
 
     full =
       full
@@ -828,6 +826,15 @@ defmodule Kura.SyncApplyTest do
     assert length(Ash.read!(Entitlement, authorize?: false)) == 1
   end
 
+  test "paid processing order grants the original scope" do
+    id = scope()
+
+    assert event("order.changed", 42, Map.put(order(id), "status", "processing")).status ==
+             :applied
+
+    assert [%{scope_id: ^id, status: :active}] = Ash.read!(Entitlement, authorize?: false)
+  end
+
   test "unpaid order does not register a user" do
     id = scope()
     assert event("order.changed", 42, Map.put(order(id), "paid", false)).status == :rejected
@@ -913,7 +920,8 @@ defmodule Kura.SyncApplyTest do
 
     for invalid <- [
           Map.put(order(id), "refunded", true),
-          Map.put(order(id), "settled", false),
+          Map.put(order(id), "status", "pending"),
+          Map.put(order(id), "status", "on-hold"),
           Map.put(order(id), "status", "failed"),
           Map.put(order(id), "line_count", 2),
           Map.put(order(id), "source_site", "wrong"),

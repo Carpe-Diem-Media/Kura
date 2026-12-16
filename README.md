@@ -139,15 +139,11 @@ For a protected title, upload the files through **WooCommerce → Kura publicati
 
 Leave **Deliver through Kura** off for ordinary downloads, physical goods and other virtual products. Configure their files, shipping and fulfillment in WooCommerce as usual. Customers can buy all three alongside Kura titles in one order.
 
-## KURA-03H-C protected checkout
+## KURA-03H-C WooCommerce order synchronization
 
-Sign in to WooCommerce before buying any Kura publication. For a mixed cart the rule applies to the whole order. PayFast and Paystack are permitted. Payflex requires separate confirmation that the merchant may sell protected digital publications. Manual EFT, BACS and other offline methods are unavailable for these orders. Automatically confirmed bank payments inside a permitted gateway follow that gateway's evidence rules. Ordinary carts keep their existing methods.
+Sign in as the order owner for protected purchases, including mixed carts and payment retries. The website controls payment methods. Kura reads WooCommerce orders and refunds without contacting payment providers.
 
-The plugin checks classic checkout, Blocks and payment of existing orders on the server. A paid status, note, redirect or transaction ID alone cannot release content. Free orders, disputed payments and historical guest or EFT purchases require review. Kura never initiates a charge or refund.
-
-**PayFast activation is deferred.** In versions 1.7.6 and 1.7.11 a payment can reach Completed before Kura saves its receipt. If **WooCommerce → Kura integration** reports that PayFast settlement requires review, check the merchant record and escalate the missing evidence. Do not request a second payment or issue access from order notes. Reconciliation still processes confirmed refunds. Activation requires independently verified recovery for interrupted payments.
-
-The [technical gateway inventory](docs/KURA-TECH-SPEC-v0.3.0.md#52-payment-and-refund-rules) lists the reviewed plugin versions, evidence and activation limits. The WooCommerce command below runs synthetic gateway contracts with external requests blocked. It neither installs the gateways nor performs a sandbox payment. Keep provider routing and credentials disabled until separately authorized.
+A signed notification triggers an authenticated order read. Kura grants only the original sold scopes when WooCommerce reports a paid Processing or Completed order with a positive total, a verified active owner and no unresolved restrictions. Pending, On hold, Failed and Cancelled orders cannot grant access. Confirmed refunds revoke the affected purchase or line. Review ambiguous refunds and historical guest or manual EFT purchases. Reconciliation cannot restore revoked or withheld rights.
 
 ## KURA-03B offer mapping proof
 
@@ -173,7 +169,7 @@ The isolated HPOS fixture runs the 03B checks, persists an order notification an
 
 The isolated WooCommerce fixture exercises the Kura integration page with the `kura_manage_integration` capability and a separate random operator key. Load an order ID to inspect exhausted deliveries and the last 20 backend receipts. Reconcile requests a fresh read. Replay requires a terminal receipt ID and creates a linked receipt. Owner correction moves all grants on the order to the verified WordPress owner. For Restore, enter the original WooCommerce order item ID. After verification, Kura restores revoked grants and clears blocks only on that line. If the line was withheld before delivery, Kura queues a fresh receipt and rechecks eligibility before granting access. Record a reason for each change. Check the order and receipt history before repeating an unconfirmed action.
 
-The isolated fixture supplies separate signing keys, synthetic account history and test settlement. Production delivery remains disabled. Confirm deployed gateway versions, merchant authority, account revisions, dispute handling and staging reconciliation before activation.
+The isolated fixture supplies separate signing keys and synthetic account history. Production delivery remains disabled. Production account authority and seamless ownership linking remain separate work.
 
 ## KURA-03E publication administration
 

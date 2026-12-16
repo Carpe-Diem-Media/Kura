@@ -101,7 +101,7 @@ defmodule Kura.Integrations.Apply do
 
   def eligible?(snapshot, account) do
     account["access"] == "active" and snapshot["status"] in ["processing", "completed"] and
-      snapshot["paid"] == true and snapshot["settled"] == true
+      snapshot["paid"] == true
   end
 
   defp account(

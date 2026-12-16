@@ -244,7 +244,7 @@ $paid->set_customer_id(1);
 $paid->set_billing_email('fixture@example.invalid');
 update_option('woocommerce_downloads_grant_access_after_payment', 'yes');
 $paid->set_date_paid(time());
-$paid->update_meta_data('_kura_fixture_settlement', 'verified');
+$paid->set_payment_method('fixture-bank');
 $paid->set_status('processing');
 $paid->save();
 $paid = wc_get_order($retry);
@@ -287,7 +287,7 @@ deliver_event($event_id);
 check($attempts === [$raw, $raw] && $wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $event_id)) === 'accepted', 'stable retry accepted');
 $event = json_decode($raw, true);
 $snapshot = canonical_snapshot($event);
-check($snapshot['settled'] && $snapshot['paid'] && $snapshot['account']['security_revision'] === 1
+check($snapshot['paid'] && $snapshot['account']['security_revision'] === 1
     && $snapshot['lines'][0]['scope_ids'] === $bundle, 'canonical fixture snapshot');
 do_action('rest_api_init');
 $request = new \WP_REST_Request('POST', '/kura/v1/snapshot');

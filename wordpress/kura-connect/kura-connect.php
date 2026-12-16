@@ -12,7 +12,6 @@ require_once __DIR__ . '/offers.php';
 require_once __DIR__ . '/delivery.php';
 require_once __DIR__ . '/purchases.php';
 require_once __DIR__ . '/checkout.php';
-require_once __DIR__ . '/settlement.php';
 require_once __DIR__ . '/refunds.php';
 require_once __DIR__ . '/events.php';
 require_once __DIR__ . '/admin.php';
