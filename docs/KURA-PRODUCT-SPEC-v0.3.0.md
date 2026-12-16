@@ -95,7 +95,7 @@ Deliver the original purchased scopes only for a paid Processing or Completed or
 
 Refer historical guest and manual EFT orders to migration review. Preserve the original payment and purchase evidence.
 
-Existing purchasers activate a native Kura login and explicitly confirm their signed-in store account to claim eligible historical purchases. No new password or purchase is required. Guest orders must be attached through the store's approved verified ownership process or an audited support procedure. A matching email address alone does not establish purchase ownership. Never silently bulk-link historical orders by email.
+Sign-in needs only a Kura email address and six-digit code. Existing purchasers can select **Connect Voelgoed purchases** on Home or in Profile and explicitly confirm their signed-in store account to claim eligible historical purchases. No new password or purchase is required. Guest orders must be attached through the store's approved verified ownership process or an audited support procedure. A matching email address alone does not establish purchase ownership. Never silently bulk-link historical orders by email.
 
 ### 3.3 Failure and recovery
 
@@ -127,7 +127,7 @@ Use simple, accessible, branded interfaces. The three destinations are Home / Tu
 | PDF | Page number, zoom/pan, page navigation and resume. |
 | MP3 | Cover, duration, position, playback speed, seek and lock-screen/background playback. |
 | Kura storage (from Library or Profile) | Show interrupted work first, progress, sizes, pause, cancel, retry and removal. |
-| Profile | Account identity, store claims at sign-in, recovery, sync, sign-out, language, storage, support and privacy information. |
+| Profile | Account identity, optional Connect Voelgoed purchases after sign-in, recovery, sync, sign-out, language, storage, support and privacy information. |
 
 | English | Afrikaans |
 |---|---|
@@ -198,7 +198,7 @@ Do not build future phases while the current vertical slice has a release-blocki
 
 ### KURA-05 activation and migration
 
-Kura owns reader authentication. WordPress and WooCommerce retain commerce authority. A verified one-time store claim links a signed-in store account to a verified native login; matching an imported contact email alone never signs in or links an account. An unclaimed imported reader UUID can be activated by a fresh login, or an unlinked native UUID can claim an unused store identity. Distinct existing UUIDs are an exception for review, never silently merged.
+Kura owns reader authentication. WordPress and WooCommerce retain commerce authority. A verified one-time store claim links a signed-in store account to a verified native login; matching an imported contact email alone never signs in or links an account. An unclaimed imported reader UUID can be activated by a fresh login, or an unlinked native UUID can claim an unused store identity. When two UUIDs exist, the customer must explicitly confirm the connection in the browser and in Kura with a fresh mailbox code. Only an active, unlinked native reader with no entitlement or ownership history may give up its Login to the active, eligible store reader with no Login. Both identities must be unambiguous. Disable the empty reader and revoke its sessions atomically with the Login change. Keep both histories and all grants, refunds and audit records on their original UUIDs. Issue a fresh session for the retained reader. Refer every other conflict to support.
 
 A purchase before sign-in reserves the reader UUID for the verified store owner. A linked reader receives later purchases on the same UUID. Changing a store contact address leaves the Kura login unchanged. Changing a verified Kura address leaves store ownership unchanged. Store restriction or deletion blocks new claims and grants while preserving existing rights and Kura sessions. Confirmed refunds still remove the affected purchase rights.
 

@@ -52,6 +52,7 @@ defmodule KuraWeb.Router do
     pipe_through [:private, :api, :reader]
     post "/auth/email/request", AuthController, :request_email
     post "/auth/email/verify", AuthController, :verify_email
+    post "/auth/connect", AuthController, :connect
     post "/auth/logout", AuthController, :logout
     get "/library", ReaderController, :library
     post "/files/:id/download", ReaderController, :download

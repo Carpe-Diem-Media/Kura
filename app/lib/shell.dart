@@ -1,3 +1,4 @@
+import 'package:url_launcher/url_launcher.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
@@ -205,6 +206,10 @@ class _LibraryShellState extends State<LibraryShell> {
     final history = recent.where((e) => !featured.contains(e)).take(5);
     return page([
       heading(t('Welcome to Kura', 'Welkom by Kura')),
+      if (widget.account.onlineSession &&
+          (!widget.account.connected ||
+              widget.account.connection == 'connected'))
+        panel(ConnectPurchases(widget.account, widget.af)),
       if (controls.message.isNotEmpty &&
           widget.account.status != Status.current)
         Semantics(liveRegion: true, child: Text(controls.message)),
@@ -230,8 +235,8 @@ class _LibraryShellState extends State<LibraryShell> {
           Text(
             widget.account.books.isEmpty
                 ? t(
-                    'Update your library in Profile, or link your previous Voelgoed purchases when you sign in.',
-                    'Werk jou biblioteek onder Profiel by, of koppel jou vorige Voelgoed-aankope wanneer jy aanmeld.',
+                    'Update your library in Profile.',
+                    'Werk jou biblioteek onder Profiel by.',
                   )
                 : t(
                     'Open a book. Next time, you can continue where you left off.',
@@ -765,21 +770,8 @@ class _LibraryShellState extends State<LibraryShell> {
               children: [SelectableText(widget.account.account!)],
             ),
           controls,
-          ExpansionTile(
-            leading: const Icon(Icons.link),
-            title: Text(
-              t('Link Voelgoed purchases', 'Koppel Voelgoed-aankope'),
-            ),
-            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            children: [
-              Text(
-                t(
-                  'To link your previous purchases, enter the link code from your Voelgoed account when you sign in. Use your email code to regain access to your Kura account.',
-                  'Voer die koppelkode uit jou Voelgoed-rekening in wanneer jy aanmeld om jou vorige aankope te koppel. Gebruik jou e-poskode om weer toegang tot jou Kura-rekening te kry.',
-                ),
-              ),
-            ],
-          ),
+          if (widget.account.onlineSession)
+            ConnectPurchases(widget.account, widget.af),
         ],
       ),
     ),
@@ -1089,7 +1081,6 @@ class _OtpPageState extends State<OtpPage> {
   final email = TextEditingController();
   final otp = TextEditingController();
   final oldOtp = TextEditingController();
-  final claim = TextEditingController();
   bool recover = false;
   String t(String en, String af) => widget.af ? af : en;
   @override
@@ -1097,7 +1088,6 @@ class _OtpPageState extends State<OtpPage> {
     email.dispose();
     otp.dispose();
     oldOtp.dispose();
-    claim.dispose();
     super.dispose();
   }
 
@@ -1110,9 +1100,6 @@ class _OtpPageState extends State<OtpPage> {
       final validEmail = email.text.trim().contains('@');
       final validCode = RegExp(r'^\d{6}$').hasMatch(otp.text);
       final validOld = RegExp(r'^\d{6}$').hasMatch(oldOtp.text);
-      final validClaim =
-          claim.text.isEmpty ||
-          RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(claim.text);
       return Scaffold(
         appBar: AppBar(
           title: Text(
@@ -1151,26 +1138,6 @@ class _OtpPageState extends State<OtpPage> {
                 onChanged: (_) => setState(() {}),
               ),
               if (!widget.change) ...[
-                const SizedBox(height: 16),
-                Text(
-                  t(
-                    'Bought books from Voelgoed before? Get a one-time link code from your Voelgoed account for this email address. Paste it here within 90 seconds.',
-                    'Het jy al boeke by Voelgoed gekoop? Kry ’n eenmalige koppelkode vir hierdie e-posadres in jou Voelgoed-rekening. Plak die kode binne 90 sekondes hier in.',
-                  ),
-                ),
-                TextField(
-                  controller: claim,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enabled: !model.authBusy,
-                  decoration: InputDecoration(
-                    labelText: t(
-                      'Link code (optional)',
-                      'Koppelkode (opsioneel)',
-                    ),
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
                 CheckboxListTile(
                   value: recover,
                   onChanged: model.authBusy
@@ -1236,7 +1203,6 @@ class _OtpPageState extends State<OtpPage> {
                 onPressed:
                     model.authBusy ||
                         !validEmail ||
-                        !validClaim ||
                         (sent && (!validCode || (widget.change && !validOld)))
                     ? null
                     : () async {
@@ -1250,7 +1216,6 @@ class _OtpPageState extends State<OtpPage> {
                             email.text,
                             otp.text,
                             oldOtp: oldOtp.text,
-                            storeClaim: claim.text,
                             recover: recover,
                           );
                         }
@@ -1283,4 +1248,113 @@ class _OtpPageState extends State<OtpPage> {
       );
     },
   );
+}
+
+class ConnectPurchases extends StatefulWidget {
+  const ConnectPurchases(this.model, this.af, {super.key});
+  final Account model;
+  final bool af;
+
+  @override
+  State<ConnectPurchases> createState() => _ConnectPurchasesState();
+}
+
+class _ConnectPurchasesState extends State<ConnectPurchases> {
+  final code = TextEditingController();
+  @override
+  void dispose() {
+    code.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String en, String af) => widget.af ? af : en;
+    final model = widget.model;
+    final message = switch (model.connection) {
+      'connected' => t(
+        'Voelgoed purchases connected.',
+        'Voelgoed-aankope is gekoppel.',
+      ),
+      'cancelled' => t('Connection cancelled.', 'Koppeling gekanselleer.'),
+      'expired' => t(
+        'Connection expired. Start again.',
+        'Koppeling het verval. Begin weer.',
+      ),
+      'failed' => t(
+        'Could not connect. Check the code and try again.',
+        'Kon nie koppel nie. Gaan die kode na en probeer weer.',
+      ),
+      'support' => t(
+        'These accounts need review. Contact Voelgoed support.',
+        'Hierdie rekeninge moet nagegaan word. Kontak Voelgoed-ondersteuning.',
+      ),
+      'pending' => t(
+        'Return here within 90 seconds of confirming on Voelgoed. Enter the new code sent to your Kura email.',
+        'Kom binne 90 sekondes ná bevestiging op Voelgoed hierheen terug. Voer die nuwe kode in wat na jou Kura-e-posadres gestuur is.',
+      ),
+      _ =>
+        model.connected
+            ? t('Voelgoed already connected.', 'Voelgoed is reeds gekoppel.')
+            : t('Voelgoed is not connected.', 'Voelgoed is nie gekoppel nie.'),
+    };
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(liveRegion: true, child: Text(message)),
+          const SizedBox(height: 8),
+          if (model.pendingConnection) ...[
+            Text(
+              t(
+                'If your Kura account is unused, your login will move to your existing Voelgoed library and the empty account will close.',
+                'As jou Kura-rekening ongebruik is, skuif jou aanmelding na jou bestaande Voelgoed-biblioteek en sluit die leë rekening.',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: code,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: InputDecoration(
+                labelText: t('Six-digit code', 'Sessyferkode'),
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            FilledButton(
+              onPressed:
+                  model.authBusy || !RegExp(r'^\d{6}$').hasMatch(code.text)
+                  ? null
+                  : () => model.connect('confirm', otp: code.text),
+              child: Text(t('Confirm connection', 'Bevestig koppeling')),
+            ),
+            TextButton(
+              onPressed: model.authBusy ? null : () => model.connect('cancel'),
+              child: Text(t('Cancel', 'Kanselleer')),
+            ),
+          ] else if (!model.connected)
+            FilledButton.tonalIcon(
+              onPressed: model.authBusy
+                  ? null
+                  : () {
+                      code.clear();
+                      model.connect(
+                        'start',
+                        open: (url) => launchUrl(
+                          url,
+                          mode: LaunchMode.externalApplication,
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.link),
+              label: Text(
+                t('Connect Voelgoed purchases', 'Koppel Voelgoed-aankope'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

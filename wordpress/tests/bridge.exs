@@ -27,9 +27,22 @@ defmodule Kura.WordpressProof do
         [:binary, :exit_status, {:line, 8192}, args: [Path.join(__DIR__, "run.sh")]]
       )
 
-    send_json(port, %{key: Application.fetch_env!(:kura, :identity).key})
-    %{"code" => code} = receive_json(port)
-    assert Regex.match?(~r/\A[A-Za-z0-9_-]{43}\z/, code)
+    alias Kura.Accounts.Native
+    {:ok, %{access_token: token, account_id: id}} = Native.verify(Kura.TestClaim.challenge(email))
+
+    connect = fn params ->
+      build_conn()
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> post("/v1/auth/connect", Jason.encode!(params))
+      |> json_response(200)
+    end
+
+    %{"url" => url, "attempt" => attempt} = connect.(%{action: "start"})
+    assert_receive {:kura_otp, ^email, otp}
+    ticket = URI.decode_query(URI.parse(url).query)["ticket"]
+    send_json(port, %{key: Application.fetch_env!(:kura, :identity).key, ticket: ticket})
+    assert %{"confirmed" => true} = receive_json(port)
 
     Req.Test.expect(Wordpress, fn conn ->
       {:ok, body, conn} = read_body(conn)
@@ -38,10 +51,10 @@ defmodule Kura.WordpressProof do
       Req.Test.json(conn, receive_json(port))
     end)
 
-    params = Kura.TestClaim.challenge(email)
-
-    assert {:ok, %{account_id: id}} =
-             Kura.Accounts.Native.verify(Map.put(params, "store_claim", code))
+    confirm = %{action: "confirm", attempt: attempt, otp: otp}
+    assert %{"state" => "connected"} = connect.(confirm)
+    assert %{"state" => "expired"} = connect.(confirm)
+    assert %{"state" => "connected"} = connect.(%{action: "start"})
 
     assert %{wp_user_id: 1, last_security_revision: 3, email: contact} =
              Ash.get!(Kura.Accounts.User, id, authorize?: false)

@@ -22,6 +22,8 @@ class _LibraryAccount extends ChangeNotifier implements Account {
   @override
   bool get authorized => true;
   @override
+  bool get onlineSession => false;
+  @override
   Status get status => Status.current;
   @override
   Iterable<Json> get removalScopes =>

@@ -127,7 +127,11 @@ devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/br
 
 Only a separately approved development installation needs the plugin in `wordpress/kura-connect`. Activation creates the prefixed `kura_codes` table. Match WordPress `KURA_SITE` to Phoenix `WORDPRESS_SITE_ID`. Configure the same private `KURA_IDENTITY_KEY` (at least 32 random bytes, separate from other keys) and exact HTTPS `KURA_WP_ORIGIN` on both servers. The isolated fixture opt-in below enables this transport.
 
-On the signed-in WooCommerce account dashboard, confirm the intended Kura email. Copy the one-time claim to the app within 90 seconds and verify that mailbox. Kura keeps the original reader UUID and its grants. A matching contact email alone gives no access. If two accounts already exist, stop for review. A consumed claim cannot be retried. Store restrictions block new claims and purchases, while Kura alone controls reader sessions. See [KURA-05](docs/KURA-TECH-SPEC-v0.3.0.md#10-migration-and-release) for dry runs and reconciliation.
+Sign in to Kura with your email and six-digit code. Choose **Connect Voelgoed purchases** on Home or in Profile. Check both addresses in the system browser and confirm only if both accounts belong to you. Return to Kura within 90 seconds, enter the new code sent to your Kura mailbox and confirm. The addresses can differ. You can cancel in Kura. If the app restarts or the attempt expires, start again. An existing connection needs no further action.
+
+If a purchase already reserved a library, Kura can move the verified login only from an active, unlinked reader with no current or past rights or ownership to its active, eligible, unclaimed store reader. This requires explicit confirmation and both current proofs. The old reader is disabled and its sessions revoked. The store reader keeps its UUID, grants, refunds and audit history. Contact support for any conflicting ownership, restricted account or ambiguous identity. See [Technical §4.1](docs/KURA-TECH-SPEC-v0.3.0.md#41-native-reader-authentication-and-store-claims).
+
+The fixture uses manual return to the app. Automatic return would require approved platform identifiers and verified HTTPS association files. No live association, production mail delivery or store activation is configured. [English](docs/kura-03j/confirm-150-en.png) and [Afrikaans](docs/kura-03j/confirm-150-af.png) show the confirmation screen at 150% text size.
 
 ## Choose delivery in WooCommerce
 

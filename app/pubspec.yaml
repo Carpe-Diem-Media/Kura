@@ -23,6 +23,7 @@ dependencies:
   http: ^1.7.0
   flutter_svg: ^2.6.0
   lottie: ^3.8.2
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

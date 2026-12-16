@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:reader_lab/account.dart';
 import 'package:reader_lab/catalogue.dart';
 import 'package:reader_lab/shell.dart';
+import 'package:reader_lab/theme.dart';
 import 'package:reader_lab/reader_api.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -29,6 +30,7 @@ class Fixture extends ReaderApi {
   String? verifyToken;
   int reads = 0;
   bool revoked = false;
+  Json connectionReply = {'state': 'support'};
   Future<Json> Function() library = () async => response();
   @override
   Future<Json> request(
@@ -55,6 +57,19 @@ class Fixture extends ReaderApi {
           'access_token': 'fixture',
           'expires_at': issued + 14 * 86400,
         };
+      case '/v1/auth/connect':
+        expect(token, 'fixture');
+        if (body!['action'] == 'start') {
+          return {
+            'state': 'pending',
+            'attempt': 'fixture-attempt',
+            'url': 'https://kura-04d-wp.voelgoed.co.za/wp-admin/admin-post.php?action=kura_connect&ticket=fixture',
+          };
+        }
+        expect(body['attempt'], 'fixture-attempt');
+        if (body['action'] == 'cancel') return {'state': 'cancelled'};
+        expect(body['otp'], '123456');
+        return connectionReply;
       case '/v1/library':
         expect(token, 'fixture');
         expect(installation, 'a' * 43);
@@ -512,13 +527,119 @@ void main() {
     expect(model.codeSent, isFalse);
     expect(find.text('Sign in'), findsOneWidget);
   });
-  testWidgets('native OTP form offers store claim and requires six digits', (
+  test('reassociation clears downloads and refuses the old signed library for the new UUID', () async {
+    await signIn();
+    final previous = model.enrollment;
+    var cleared = false;
+    model.clearDownloads = () async {
+      cleared = true;
+    };
+    await model.connect('start', open: (uri) async => true);
+    expect(model.pendingConnection, isTrue);
+    api.connectionReply = {
+      'state': 'connected',
+      'session': {
+        'token_type': 'Bearer',
+        'account_id': '00000000-0000-7000-8000-000000000002',
+        'access_token': 'fixture',
+        'expires_at': issued + 86400,
+      },
+    };
+    await model.connect('confirm', otp: '123456');
+    expect(cleared, isTrue);
+    expect(model.connected, isTrue);
+    expect(model.enrollment, isNot(previous));
+    expect(model.books, isEmpty);
+    expect(await db.query('library'), isEmpty);
+    final restored = create();
+    await restored.restore();
+    expect(restored.account, model.account);
+    expect(restored.books, isEmpty);
+    restored.dispose();
+  });
+
+  for (final af in [false, true]) {
+    for (final scale in [1.0, 1.5]) {
+      testWidgets('Voelgoed confirmation af=$af scale=$scale', (tester) async {
+        await tester.runAsync(signIn);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: kuraTheme(),
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Scaffold(
+                body: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    ListenableBuilder(
+                      listenable: model,
+                      builder: (_, _) => ConnectPurchases(model, af),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          find.text(
+            af ? 'Koppel Voelgoed-aankope' : 'Connect Voelgoed purchases',
+          ),
+          findsOneWidget,
+        );
+        await model.connect(
+          'start',
+          open: (uri) async => uri.host == 'kura-04d-wp.voelgoed.co.za',
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('90'), findsOneWidget);
+        final confirm = find.text(
+          af ? 'Bevestig koppeling' : 'Confirm connection',
+        );
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.ancestor(of: confirm, matching: find.byType(FilledButton)),
+              )
+              .onPressed,
+          isNull,
+        );
+        await tester.enterText(find.byType(TextField), '123456');
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(confirm);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(af ? 'ondersteuning' : 'support'),
+          findsOneWidget,
+        );
+        await model.connect('start', open: (_) async => true);
+        await tester.pumpAndSettle();
+        final cancel = find.text(af ? 'Kanselleer' : 'Cancel');
+        await tester.ensureVisible(cancel);
+        await tester.pumpAndSettle();
+        await tester.tap(cancel);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(af ? 'gekanselleer' : 'cancelled'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+  testWidgets('native OTP form omits store claim and requires six digits', (
     tester,
   ) async {
     await tester.pumpWidget(MaterialApp(home: OtpPage(model, false)));
     expect(find.textContaining('valid for five minutes'), findsOneWidget);
-    expect(find.textContaining('within 90 seconds'), findsOneWidget);
-    expect(find.text('Link code (optional)'), findsOneWidget);
+    expect(find.textContaining('within 90 seconds'), findsNothing);
+    expect(find.text('Link code (optional)'), findsNothing);
     expect(find.text('Sign me out of other sessions'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'reader@example.com');
     tester.testTextInput.hide();

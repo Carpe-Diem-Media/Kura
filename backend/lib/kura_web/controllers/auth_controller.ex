@@ -5,6 +5,9 @@ defmodule KuraWeb.AuthController do
   def request_otp(conn, _), do: handle(conn, &Native.request/1)
   def verify_otp(conn, _), do: handle(conn, &Native.verify/1)
 
+  def connect(conn, _),
+    do: handle(conn, &Native.connect(conn.assigns.current_user, conn.assigns.reader_token, &1))
+
   def request_email(conn, _),
     do: handle(conn, &Native.request_change(conn.assigns.current_user, &1))
 

@@ -35,6 +35,139 @@ defmodule Kura.Accounts.Native do
 
   def verify(_), do: :error
 
+  def connect(%User{wp_user_id: id}, _, %{"action" => "start"}) when not is_nil(id),
+    do: {:ok, %{state: "connected"}}
+
+  def connect(user, token, %{"action" => "start"}) do
+    transaction(fn ->
+      id = Ecto.UUID.generate()
+
+      with %Login{} = login <- current_login(user),
+           {:ok, launch} <- Wordpress.launch(login, id, token),
+           :ok <- request_code(login, id) do
+        {:ok, launch}
+      else
+        _ -> Repo.rollback(:denied)
+      end
+    end)
+  end
+
+  def connect(user, token, %{"action" => "cancel", "attempt" => attempt}) do
+    transaction(fn ->
+      with %Login{} = login <- current_login(user),
+           true <- Wordpress.matches?(login, token, attempt) do
+        :ok = Token.revoke_all(login)
+        close_attempt(login)
+      end
+
+      {:ok, %{state: "cancelled"}}
+    end)
+  end
+
+  def connect(user, token, %{"action" => "confirm", "attempt" => attempt, "otp" => otp}) do
+    with true <- valid_code?(otp),
+         {:ok, requested} <-
+           transaction(fn ->
+             with %Login{} = login <- current_login(user),
+                  true <- Wordpress.matches?(login, token, attempt),
+                  %Login{} <- count_attempt(login) do
+               {:ok, login.requested_at}
+             else
+               _ -> :error
+             end
+           end) do
+      transaction(fn ->
+        with %Login{requested_at: ^requested} = login <- current_login(user),
+             true <- Wordpress.matches?(login, token, attempt),
+             :ok <- verify_code(login, otp),
+             {:ok, actor, account} <- Wordpress.redeem_browser(login),
+             true <- DateTime.diff(DateTime.utc_now(), requested) < 300 do
+          close_attempt(login)
+          connect_owner(login, token, actor, account)
+        else
+          :unconfirmed ->
+            close_attempt(current_login(user))
+            {:ok, %{state: "expired"}}
+
+          _ ->
+            Repo.rollback(:denied)
+        end
+      end)
+    else
+      _ -> {:ok, %{state: "expired"}}
+    end
+  end
+
+  def connect(_, _, _), do: :error
+
+  defp close_attempt(login) do
+    Ash.update!(login, %{requested_at: nil, change_id: nil},
+      action: :challenge,
+      authorize?: false
+    )
+  end
+
+  defp connect_owner(login, token, actor, account) do
+    Repo.query!("SELECT pg_advisory_xact_lock($1::bigint)", [actor.wp_user_id])
+    native = lock_user(login.user_id)
+
+    with {:ok, %{id: id}} when id == native.id <- Session.authenticate(token),
+         {:ok, imported} <-
+           Ash.read_one(User, action: :for_session, actor: %{actor | action: :for_session}) do
+      case {native, imported} do
+        {%User{wp_user_id: nil}, nil} ->
+          case Kura.Integrations.Apply.register(actor, account, native) do
+            {:ok, _} -> {:ok, %{state: "connected"}}
+            _ -> Repo.rollback(:denied)
+          end
+
+        {%User{wp_user_id: nil}, %User{status: :active, store_disabled: false} = retained} ->
+          recover_empty(login, native, retained, actor, account)
+
+        {_, %User{id: ^id, store_disabled: false}} ->
+          {:ok, %{state: "connected"}}
+
+        _ ->
+          {:ok, %{state: "support"}}
+      end
+    else
+      _ -> Repo.rollback(:denied)
+    end
+  end
+
+  defp recover_empty(login, native, retained, actor, account) do
+    alias Kura.Library.{Entitlement, EntitlementChange}
+    alias Kura.Accounts.SecurityAction
+
+    history =
+      Ash.Query.filter(EntitlementChange, old_user_id == ^native.id or new_user_id == ^native.id)
+
+    if Ash.exists?(Ash.Query.filter(Login, user_id == ^retained.id), authorize?: false) or
+         Ash.exists?(Ash.Query.filter(Entitlement, user_id == ^native.id), authorize?: false) or
+         Ash.exists?(history, authorize?: false) do
+      {:ok, %{state: "support"}}
+    else
+      with {:ok, reader} <-
+             Kura.Integrations.Apply.apply_account(retained, account, actor.source_site, true),
+           {:ok, _} <-
+             Ash.update(native, %{},
+               action: :disable,
+               actor: %SecurityAction{action: :disable, user_id: native.id}
+             ),
+           {:ok, released} <-
+             Ash.update(login, %{},
+               action: :release,
+               actor: %SecurityAction{action: :release, user_id: native.id}
+             ),
+           :ok <- bind(released, reader),
+           {:ok, session} <- issue(reader, login) do
+        {:ok, %{state: "connected", session: session}}
+      else
+        _ -> Repo.rollback(:denied)
+      end
+    end
+  end
+
   def request_change(user, %{"email" => value}) do
     with {:ok, email} <- normalize(value) do
       transaction(fn ->
@@ -213,7 +346,13 @@ defmodule Kura.Accounts.Native do
              purpose: :reader
            ) do
       {:ok,
-       %{access_token: token, token_type: "Bearer", account_id: user.id, expires_at: expires}}
+       %{
+         access_token: token,
+         token_type: "Bearer",
+         account_id: user.id,
+         connected: not is_nil(user.wp_user_id),
+         expires_at: expires
+       }}
     else
       _ -> Repo.rollback(:denied)
     end

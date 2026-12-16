@@ -18,7 +18,8 @@ bool identifier(Object? value) =>
 class Catalogue {
   final int issued, expires;
   final List<Json> books;
-  Catalogue._(this.issued, this.expires, this.books);
+  final bool connected;
+  Catalogue._(this.issued, this.expires, this.books, this.connected);
 
   static Future<Catalogue> verify(
     Json response,
@@ -96,6 +97,6 @@ class Catalogue {
         }
       }
     }
-    return Catalogue._(issued, expires, books);
+    return Catalogue._(issued, expires, books, catalogue['connected'] == true);
   }
 }

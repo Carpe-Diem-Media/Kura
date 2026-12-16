@@ -186,6 +186,81 @@ class Account extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get connected =>
+      _session?['connected'] == true || _catalogue?.connected == true;
+  String? _attempt;
+  bool get pendingConnection => _attempt != null;
+  String connection = 'idle';
+
+  Future<void> connect(
+    String action, {
+    String? otp,
+    Future<bool> Function(Uri)? open,
+  }) async {
+    if (!onlineSession || authBusy || phase == Phase.signingIn) return;
+    var generation = _generation;
+    authBusy = true;
+    notifyListeners();
+    try {
+      final reply = await api.request(
+        '/v1/auth/connect',
+        token: _session!['access_token'],
+        body: {'action': action, 'attempt': ?_attempt, 'otp': ?otp},
+      );
+      if (generation != _generation) return;
+      final state = reply['state'] as String;
+      if (state == 'pending') {
+        final url = Uri.parse(reply['url']);
+        require(
+          url.origin == 'https://kura-04d-wp.voelgoed.co.za' &&
+              url.userInfo.isEmpty &&
+              url.path == '/wp-admin/admin-post.php' &&
+              url.queryParameters['action'] == 'kura_connect',
+        );
+        _attempt = reply['attempt'] as String;
+        require(await open!(url));
+        if (generation != _generation) return;
+      } else {
+        _attempt = null;
+      }
+      connection = state;
+      if (state == 'connected') {
+        final replacement = reply['session'] as Json?;
+        if (replacement != null) {
+          require(
+            identifier(replacement['account_id']) &&
+                replacement['account_id'] != account &&
+                replacement['token_type'] == 'Bearer' &&
+                nonempty(replacement['access_token']) &&
+                positive(replacement['expires_at']),
+          );
+          // Finish the existing logout barrier before another UUID can see local data.
+          generation++;
+          await logout(denied: true);
+          if (generation != _generation || status != Status.denied) return;
+          authBusy = true;
+          replacement['enrollment'] = randomId();
+        }
+        final next = {...(replacement ?? _session!), 'connected': true};
+        await _save(next);
+        if (generation != _generation) return;
+        _session = next;
+        connection = action == 'start' ? 'already' : 'connected';
+        await refresh();
+      }
+    } catch (_) {
+      if (generation == _generation) {
+        if (action == 'cancel' || action == 'start') _attempt = null;
+        connection = 'failed';
+      }
+    } finally {
+      if (generation == _generation) {
+        authBusy = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> requestCode(String email, {bool change = false}) async {
     if (authBusy ||
         status == Status.clearing ||
@@ -193,6 +268,8 @@ class Account extends ChangeNotifier {
         (change && !onlineSession)) {
       return;
     }
+    _attempt = null;
+    connection = 'idle';
     final generation = ++_generation;
     _pending = null;
     authBusy = true;
@@ -357,6 +434,10 @@ class Account extends ChangeNotifier {
       final removed = scopeIds(_catalogue)
           .difference(scopeIds(next))
           .isNotEmpty;
+      if (next.connected && !connected) {
+        _attempt = null;
+        connection = 'already';
+      }
       _catalogue = next;
       _lastSeen = seen;
       phase = clockBack ? Phase.locked : Phase.active;
@@ -389,6 +470,8 @@ class Account extends ChangeNotifier {
   Future<void> logout({bool denied = false}) async {
     if (status == Status.clearing) return;
     final token = _session?['access_token'];
+    _attempt = null;
+    connection = 'idle';
     final generation = ++_generation;
     authBusy = false;
     codeSent = false;
