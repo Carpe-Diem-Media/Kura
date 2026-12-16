@@ -42,7 +42,23 @@ add_filter('pre_wp_mail', '__return_true');
 if (WP_INSTALLING) {
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     wp_install('Kura proof', 'fixture', 'fixture@example.invalid', false, '', wp_generate_password(32));
+    // Populate the predecessor before Kura has any native account rows or orders.
+    foreach (['linked', 'restricted', 'unknown'] as $name) {
+        $legacy[$name] = wp_create_user($name, wp_generate_password(32), "$name@example.invalid");
+        check(is_int($legacy[$name]), 'legacy user created');
+    }
+    update_option('proof_legacy', $legacy);
     require '/proof/kura-connect/kura-connect.php';
+    // Simulate the reviewed version having initialized one reader before cutover.
+    install_accounts();
+    check(snapshot_account($legacy['restricted'])['security_revision'] === 1, 'version one native row');
+    update_option('kura_accounts_version', 1, false);
+    foreach ([1, ...array_values($legacy)] as $reader) update_user_meta($reader, '_kura_reader', KURA_SITE);
+    foreach ([1, $legacy['linked'], $legacy['restricted']] as $reader) {
+        update_user_meta($reader, '_kura_fixture_revision', 12);
+        update_user_meta($reader, '_kura_fixture_access', $reader === $legacy['restricted'] ? 'disabled' : 'active');
+        if ($reader !== $legacy['linked']) update_user_meta($reader, '_kura_fixture_reactivated', 8);
+    }
     install();
     update_option('woocommerce_custom_orders_table_enabled', 'yes');
     update_option('woocommerce_custom_orders_table_data_sync_enabled', 'no');
@@ -54,6 +70,38 @@ if (WP_INSTALLING) {
 require '/proof/kura-connect/kura-connect.php';
 check(WC_VERSION === '11.3.1' && OrderUtil::custom_orders_table_usage_is_enabled()
     && get_option('woocommerce_custom_orders_table_data_sync_enabled') === 'no', 'HPOS only');
+$legacy = get_option('proof_legacy');
+$linked = $legacy['linked'];
+$restricted = $legacy['restricted'];
+$unknown = $legacy['unknown'];
+$accounts = account_table();
+check(!wc_get_orders(['customer_id' => $linked, 'limit' => 1]), 'linked before any purchase');
+repair_events();
+check(get_option('kura_account_marker_' . $linked) === '13', 'repair includes linked reader without orders');
+check(snapshot_account($linked)['reactivated_at_revision'] === 0, 'no prior reactivation');
+$held = snapshot_account($restricted);
+check($held['security_revision'] === 13 && $held['access'] === 'disabled' && $held['reactivated_at_revision'] === 8, 'native default cannot reinstate');
+wp_update_user(['ID' => $restricted, 'display_name' => 'Still restricted']);
+check(snapshot_account($restricted)['access'] === 'disabled', 'profile change preserves restriction');
+check(snapshot_account($unknown) === null && !remember_reader($unknown)
+    && $wpdb->get_var("SELECT state FROM $accounts WHERE user_id=$unknown") === 'review', 'missing history requires review');
+$prior = $wpdb->get_results("SELECT * FROM $accounts ORDER BY user_id", ARRAY_A);
+install_accounts();
+check($wpdb->get_results("SELECT * FROM $accounts ORDER BY user_id", ARRAY_A) === $prior, 'repeat upgrade preserves all rows');
+// Restore the missing evidence from a known fixture record, then repeat the transition.
+update_user_meta($unknown, '_kura_fixture_revision', 24);
+update_user_meta($unknown, '_kura_fixture_access', 'disabled');
+update_user_meta($unknown, '_kura_fixture_reactivated', 19);
+install_accounts();
+$recovered = snapshot_account($unknown);
+check($recovered['security_revision'] === 25 && $recovered['access'] === 'disabled'
+    && $recovered['reactivated_at_revision'] === 19, 'review recovery preserves restriction and history');
+notify_account($unknown);
+suspend_customer($restricted, true);
+suspend_customer($restricted, false);
+$restored = snapshot_account($restricted);
+check($restored['access'] === 'active' && $restored['reactivated_at_revision'] === $restored['security_revision']
+    && $restored['security_revision'] > $held['security_revision'], 'confirmed reinstatement');
 wp_set_current_user(1);
 wc_load_cart();
 echo "WooCommerce " . WC_VERSION . " HPOS ready\n";
@@ -285,7 +333,7 @@ deliver_event($event_id);
 check($attempts === [$raw, $raw] && $wpdb->get_var($wpdb->prepare('SELECT state FROM ' . event_table() . ' WHERE event_id=%s', $event_id)) === 'accepted', 'stable retry accepted');
 $event = json_decode($raw, true);
 $snapshot = canonical_snapshot($event);
-check($snapshot['paid'] && $snapshot['account']['security_revision'] === 1
+check($snapshot['paid'] && $snapshot['account']['security_revision'] === 13 && $snapshot['account']['reactivated_at_revision'] === 8
     && $snapshot['lines'][0]['scope_ids'] === $bundle, 'canonical fixture snapshot');
 do_action('rest_api_init');
 $request = new \WP_REST_Request('POST', '/kura/v1/snapshot');
@@ -374,22 +422,26 @@ if ($bridge) {
     $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
     $paid->update_status('refunded');
     bridge_delivery($before, $request, 'order.changed');
+    $events = $wpdb->get_results('SELECT * FROM ' . event_table() . ' ORDER BY event_id', ARRAY_A);
+    install_accounts();
+    check($wpdb->get_results('SELECT * FROM ' . event_table() . ' ORDER BY event_id', ARRAY_A) === $events,
+        'upgrade preserves accepted notifications and pending work');
 }
-check(snapshot_account(1)['security_revision'] === 3 && snapshot_account(1)['access'] === 'disabled', 'fixture disable revision');
+check(snapshot_account(1)['security_revision'] === 15 && snapshot_account(1)['access'] === 'disabled', 'fixture disable revision');
 $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
 add_filter('kura_store_access', '__return_null', 99);
 check(snapshot_account(1) === null, 'unavailable policy cannot reactivate');
 remove_filter('kura_store_access', '__return_null', 99);
 suspend_customer(1, false);
 if ($bridge) bridge_delivery($before, $request, 'account.changed');
-check(snapshot_account(1)['security_revision'] === 4 && snapshot_account(1)['reactivated_at_revision'] === 4, 'fixture explicit reactivation revision');
+check(snapshot_account(1)['security_revision'] === 16 && snapshot_account(1)['reactivated_at_revision'] === 16, 'fixture explicit reactivation revision');
 $before = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
 notify_order($retry);
 $after_first = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
 notify_order($retry);
 check((int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table()) === $after_first && $after_first >= $before, 'unchanged order does not bypass retry budget');
 wp_set_password(wp_generate_password(32), 1);
-check(snapshot_account(1)['security_revision'] === 5, 'credential change advances authority');
+check(snapshot_account(1)['security_revision'] === 17, 'credential change advances authority');
 $last = (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . event_table());
 $before = $wpdb->get_col('SELECT event_id FROM ' . event_table());
 remove_all_actions('wp_set_password');

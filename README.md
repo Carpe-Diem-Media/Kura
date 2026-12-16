@@ -175,6 +175,12 @@ Run both the claim and delivery proofs above. The claim proof verifies a native 
 
 The plugin tracks claimed readers and buyers of protected items. It stores a local change fingerprint and revision history in the site’s prefixed `kura_accounts` table. Preserve this table across upgrades. Only the profile, eligibility and revision fields cross the account boundary. See [Technical §5.3](docs/KURA-TECH-SPEC-v0.3.0.md) for site policy requirements. Production redemption and delivery remain disabled.
 
+#### Upgrade an isolated predecessor fixture
+
+Pause fixture traffic and preserve its WordPress data before upgrading. On activation or the next initialization, version 2 imports only this fixture’s `_kura_reader` markers, including links without purchases. The first native observation advances the predecessor revision once. Repeating installation preserves native progress. Run the delivery proof above to exercise this transition.
+
+Inspect `user_id` and `state` in the prefixed `kura_accounts` table. A `held` reader remains restricted until the store explicitly reports an access change for that ID and confirms eligibility. A `review` row cannot supply a snapshot. Compare the site and ID with the original fixture backup, Kura’s recorded revision and integration receipts. Restore only verified predecessor metadata for that ID in the isolated fixture. Repeat plugin activation and run the scheduled repair. Verify the same UUID, a newer revision and unchanged grant and refund history before resuming. If the source cannot establish the history, leave the row in review. Never lower Kura’s revision or import fixture metadata into production.
+
 ## KURA-03E publication administration
 
 Open **WooCommerce → Kura publications** with the `kura_manage_publications` capability. The plugin grants no permissions. PostgreSQL holds the catalogue. Enter a reason for each change. Kura logs the operator, site, command, affected record, reason and time.
