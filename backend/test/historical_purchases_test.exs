@@ -40,7 +40,6 @@ defmodule Kura.HistoricalPurchasesTest do
     "lines" => [@line],
     "status" => "completed",
     "paid" => true,
-    "settled" => true,
     "refunded" => false,
     "refunds" => %{
       "complete" => true,
@@ -234,7 +233,7 @@ defmodule Kura.HistoricalPurchasesTest do
 
   test "incomplete evidence cannot qualify a purchase" do
     for order <- [
-          %{@order | "settled" => false},
+          %{@order | "paid" => false},
           %{@order | "status" => "pending"},
           Map.delete(@order, "payment")
         ] do
