@@ -86,7 +86,7 @@ function binding(string $email, \WP_User $user, string $sessions, ?array $accoun
     return hash_hmac('sha256', $email . ':' . $user->ID . ':' . $user->user_pass . ':' . $sessions . ':' . $revision, KURA_IDENTITY_KEY);
 }
 
-function issue(string $email): ?string {
+function issue(string $email, ?string $attempt = null): ?string {
     global $wpdb;
     $email = normalize_email($email);
     if (!configured() || !is_user_logged_in() || !$email) {
@@ -110,7 +110,7 @@ function issue(string $email): ?string {
     $snapshot = hash('sha256', maybe_serialize($sessions));
     $binding = binding($email, $user, $snapshot, snapshot_account($user->ID));
     if ($binding === null) return null;
-    $code = encode(random_bytes(32));
+    $code = $attempt === null ? encode(random_bytes(32)) : sign("browser", $attempt);
     $table = table();
     $wpdb->query("DELETE FROM $table WHERE expires <= UNIX_TIMESTAMP() LIMIT 100");
     $count = $wpdb->query($wpdb->prepare(
@@ -130,9 +130,9 @@ function normalize_email(string $email): ?string {
     return is_email($email) ? $email : null;
 }
 
-// The form is available only inside the authenticated WooCommerce account.
+// Keep legacy manual claims in the isolated compatibility fixture.
 add_action('woocommerce_account_dashboard', static function () {
-    if (!configured() || !is_user_logged_in()) return;
+    if (!configured() || development_fixture() || !is_user_logged_in()) return;
     echo '<h2>Connect your Kura account</h2><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
     echo '<input type="hidden" name="action" value="kura_authorize">';
     wp_nonce_field('kura_claim', '_wpnonce', false);
@@ -144,7 +144,7 @@ function authorize(): void {
     nocache_headers();
     header('Referrer-Policy: no-referrer');
     header("Content-Security-Policy: frame-ancestors 'none'");
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !is_user_logged_in()) {
+    if (development_fixture() || $_SERVER['REQUEST_METHOD'] !== 'POST' || !is_user_logged_in()) {
         wp_die('Claim unavailable.', '', 403);
     }
     check_admin_referer('kura_claim');
@@ -230,3 +230,43 @@ add_action('rest_api_init', static function () {
         },
     ]);
 });
+
+function browser_ticket($ticket): ?array {
+    if (!configured() || !is_string($ticket) || strlen($ticket) > 1024) return null;
+    $bytes = base64_decode(strtr($ticket, '-_', '+/'), true);
+    if (!$bytes || strlen($bytes) <= 28) return null;
+    $plain = openssl_decrypt(substr($bytes, 28), 'aes-256-gcm', hash('sha256', KURA_IDENTITY_KEY, true),
+        OPENSSL_RAW_DATA, substr($bytes, 0, 12), substr($bytes, 12, 16), 'connect.' . KURA_SITE);
+    $data = $plain ? json_decode($plain, true) : null;
+    return ($data['expires'] ?? 0) > time() ? $data : null;
+}
+
+function browser_confirm(): void {
+    $ticket = $_GET['ticket'] ?? '';
+    nocache_headers();
+    header('Referrer-Policy: no-referrer');
+    header("Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'");
+    $data = browser_ticket($ticket);
+    if (!$data) wp_die('Connection expired. Return to Kura. / Koppeling het verval. Gaan terug na Kura.', '', 403);
+    if (!is_user_logged_in()) {
+        wp_safe_redirect(wp_login_url(KURA_WP_ORIGIN . '/wp-admin/admin-post.php?action=kura_connect&ticket=' . rawurlencode($ticket)));
+        exit;
+    }
+    echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kura</title>';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        check_admin_referer('kura_connect_' . $ticket);
+        if (!issue($data['email'], $data['id'])) {
+            wp_die('Unable to confirm. Return to Kura. / Bevestiging het misluk. Gaan terug na Kura.', '', 403);
+        }
+        echo '<p>Return to Kura and confirm within 90 seconds. / Gaan terug na Kura en bevestig binne 90 sekondes.</p>';
+        return;
+    }
+    echo '<h1>Connect Voelgoed purchases / Koppel Voelgoed-aankope</h1>';
+    echo '<p>Voelgoed: ' . esc_html(wp_get_current_user()->user_email) . '</p><p>Kura: ' . esc_html($data['email']) . '</p>';
+    echo '<p>Only continue if both accounts are yours and you started this in Kura. / Gaan net voort as albei rekeninge joune is en jy in Kura begin het.</p>';
+    echo '<form method="post">';
+    wp_nonce_field('kura_connect_' . $ticket, '_wpnonce', false);
+    echo '<button>Confirm / Bevestig</button></form><p>To cancel, return to Kura. / Gaan terug na Kura om te kanselleer.</p>';
+}
+add_action('admin_post_kura_connect', __NAMESPACE__ . '\\browser_confirm');
+add_action('admin_post_nopriv_kura_connect', __NAMESPACE__ . '\\browser_confirm');

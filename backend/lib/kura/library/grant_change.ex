@@ -78,7 +78,7 @@ defmodule Kura.Library.GrantChange do
           (source_site == ^actor.source_site or (^manual? and is_nil(source_site)))
       )
 
-    if Ash.exists?(owner, authorize?: false),
+    if Ash.read_one!(Ash.Query.lock(owner, "FOR SHARE"), authorize?: false),
       do: cs,
       else: Changeset.add_error(cs, "invalid owner")
   end

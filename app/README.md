@@ -17,7 +17,7 @@ Open Profile to sign in with an emailed six-digit code, change your email, refre
 
 Use a synthetic address with the [isolated Kura mailbox](../README.md#native-reader-sign-in). A code expires after five minutes. Requesting another replaces the previous code. Select **Sign out other sessions** to recover access on a new device. Changing the login email requires a code at both addresses. If you have lost mailbox access, contact support. Matching a store email cannot recover an account.
 
-For existing purchases, create a one-time claim in the signed-in store account for your intended Kura email. Enter the claim when signing in. If two different reader accounts already exist, support must review the conflict. Routine sign-in and library refresh need only the Kura API.
+Sign in to Kura with your email and six-digit code. Choose **Connect Voelgoed purchases** on Home or in Profile. Check both addresses in the system browser and confirm only if both accounts belong to you. Return to Kura within 90 seconds, enter the new code sent to your Kura mailbox and confirm. The addresses can differ. You can cancel in Kura. If the app restarts or the attempt expires, start again. An existing connection needs no further action.
 
 The app saves credentials and a random installation ID in OS secure storage. The private SQLite library is separate from lab positions. The first frame after local verification precedes refresh. Sign out to switch accounts. Sign-in expires after 14 days, while a signed library lasts 30 days. A disconnected logout cannot revoke a remote session immediately. Check the device clock and reconnect if access locks.
 

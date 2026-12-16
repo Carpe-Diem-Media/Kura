@@ -15,6 +15,7 @@ defmodule KuraWeb.HealthControllerTest do
                post: "/v1/auth/otp/verify",
                post: "/v1/auth/email/request",
                post: "/v1/auth/email/verify",
+               post: "/v1/auth/connect",
                post: "/v1/auth/logout",
                get: "/v1/library",
                post: "/v1/files/:id/download",

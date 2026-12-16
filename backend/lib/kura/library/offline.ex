@@ -5,6 +5,8 @@ defmodule Kura.Library.Offline do
     if Regex.match?(~r/\A[A-Za-z0-9_-]{43}\z/, installation) do
       with {:ok, catalogue} <- Kura.Library.Reader.snapshot(user),
            {:ok, seed} <- signing_key() do
+        catalogue = Map.put(catalogue, :connected, not is_nil(user.wp_user_id))
+
         {payload, signature} =
           sign(catalogue, user.id, installation, System.system_time(:second), seed)
 

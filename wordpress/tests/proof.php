@@ -124,7 +124,24 @@ $page = ob_get_clean();
 check(preg_match('/<code>([A-Za-z0-9_-]{43})<\/code>/', $page, $matches) === 1, 'claim code');
 $code = $matches[1];
 $_POST = $_REQUEST = [];
-echo wp_json_encode(['code' => $code]) . "\n";
+check(redeem(['code'=>$code, 'email'=>$email, 'time'=>time()])->get_status() === 200, 'legacy claim');
+if (isset($start['ticket'])) {
+    $_GET = ['ticket' => $start['ticket']];
+    check(browser_ticket('x' . $_GET['ticket']) === null, 'invalid envelope');
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    ob_start();
+    do_action('admin_post_kura_connect');
+    $page = ob_get_clean();
+    check(str_contains($page, $email) && str_contains($page, 'fixture@example.invalid'), 'both identities');
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST = $_REQUEST = ['_wpnonce' => wp_create_nonce('kura_connect_' . $_GET['ticket'])];
+    ob_start();
+    do_action('admin_post_kura_connect');
+    check(str_contains(ob_get_clean(), 'Return to Kura'), 'browser confirmation');
+    echo wp_json_encode(['confirmed' => true]) . "\n";
+} else {
+    echo wp_json_encode(['code' => issue($email)]) . "\n";
+}
 $wire = json_decode(fgets(STDIN), true, 8, JSON_THROW_ON_ERROR);
 $request = new \WP_REST_Request('POST', '/kura/v1/redeem');
 $request->set_body($wire['body']);

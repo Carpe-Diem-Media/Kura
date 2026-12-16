@@ -1150,4 +1150,151 @@ defmodule Kura.SyncApplyTest do
     assert [_] = Ash.read!(Entitlement, authorize?: false)
     assert [] == Ash.read!(Kura.Accounts.Token, authorize?: false)
   end
+
+  defp start_connection(session) do
+    {:ok, user} = Session.authenticate(session.access_token)
+
+    {:ok, %{attempt: attempt, url: url}} =
+      Native.connect(user, session.access_token, %{"action" => "start"})
+
+    refute url =~ session.access_token
+    refute url =~ "@"
+    assert_receive {:kura_otp, _, otp}
+    {user, %{"attempt" => attempt, "action" => "confirm", "otp" => otp}}
+  end
+
+  defp confirm_store(session) do
+    {user, params} = start_connection(session)
+
+    Req.Test.stub(Kura.Accounts.Wordpress, fn conn ->
+      Req.Test.json(conn, %{site: "fixture", user_id: 17, account: account()})
+    end)
+
+    Native.connect(user, session.access_token, params)
+  end
+
+  test "a purchase before sign-in retains the original grants, refunds, audit and reader after reinstall" do
+    scope = scope()
+    assert event("order.changed", 42, order(scope)).status == :applied
+    assert event("order.changed", 43, order(scope)).status == :applied
+    assert event("order.changed", 42, refund(order(scope))).status == :applied
+    [retained] = Ash.read!(User, authorize?: false)
+
+    history = fn ->
+      for table <- ~w(entitlements entitlement_changes integration_events),
+          do: Repo.query!("SELECT * FROM " <> table <> " ORDER BY id").rows
+    end
+
+    before = history.()
+    {:ok, native} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    assert {:ok, %{state: "connected", session: session}} = confirm_store(native)
+    assert session.account_id == retained.id
+    assert history.() == before
+    assert :error = Session.authenticate(native.access_token)
+    assert Ash.get!(User, native.account_id, authorize?: false).status == :disabled
+    assert {:ok, reader} = Session.authenticate(session.access_token)
+    assert {:ok, %{publications: [_]}} = Kura.Library.Reader.snapshot(reader)
+
+    assert {:ok, %{state: "connected"}} =
+             Native.connect(reader, session.access_token, %{"action" => "start"})
+
+    {:ok, restored} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    assert restored.account_id == retained.id
+  end
+
+  test "link before purchase and change mailbox without changing ownership" do
+    {:ok, session} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    assert {:ok, %{state: "connected"}} = confirm_store(session)
+    assert event("order.changed", 42, order(scope())).status == :applied
+    [grant] = Ash.read!(Entitlement, authorize?: false)
+    assert grant.user_id == session.account_id
+    {:ok, user} = Session.authenticate(session.access_token)
+    params = %{"email" => "new@example.invalid"}
+    :ok = Native.request_change(user, params)
+    assert_receive {:kura_otp, "login@example.invalid", old}
+    assert_receive {:kura_otp, "new@example.invalid", new}
+
+    {:ok, fresh} =
+      Native.change(
+        user,
+        session.access_token,
+        Map.merge(params, %{"otp" => new, "old_otp" => old})
+      )
+
+    assert fresh.account_id == user.id
+    assert {:ok, %{wp_user_id: 17, email: contact}} = Session.authenticate(fresh.access_token)
+    assert to_string(contact) == account()["email"]
+  end
+
+  test "a purchase between sign-in and linking keeps its buyer UUID" do
+    {:ok, session} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    assert event("order.changed", 42, order(scope())).status == :applied
+    [grant] = Ash.read!(Entitlement, authorize?: false)
+    assert {:ok, %{session: fresh}} = confirm_store(session)
+    assert fresh.account_id == grant.user_id
+  end
+
+  test "a revoked manual grant still prevents recovery" do
+    {:ok, session} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    registered()
+
+    grant =
+      Ash.create!(
+        Entitlement,
+        %{
+          scope_id: scope(),
+          user_id: session.account_id,
+          source_ref: "gift",
+          reason: "gift",
+          correlation_ref: "gift"
+        }, action: :grant_manual, actor: actor(:grant_manual))
+
+    Ash.update!(grant, %{reason: "withdrawn", correlation_ref: "gift"},
+      action: :revoke,
+      actor: actor(:revoke)
+    )
+
+    assert {:ok, %{state: "support"}} = confirm_store(session)
+    assert {:ok, %{wp_user_id: nil}} = Session.authenticate(session.access_token)
+  end
+
+  test "a claimed buyer cannot be taken over" do
+    {:ok, original} = TestClaim.claim(17)
+    {:ok, other} = Native.verify(TestClaim.challenge("other@example.invalid"))
+    assert {:ok, %{state: "support"}} = confirm_store(other)
+    assert {:ok, %{wp_user_id: 17}} = Session.authenticate(original.access_token)
+    assert {:ok, %{wp_user_id: nil}} = Session.authenticate(other.access_token)
+  end
+
+  test "session issuance failure rolls back disable, token revocation and reassociation" do
+    buyer = registered()
+
+    Repo.query!(
+      "UPDATE users SET security_changed_at = now() + interval '1 minute' WHERE wp_user_id = 17"
+    )
+
+    {:ok, native} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    assert :error = confirm_store(native)
+    assert {:ok, %{wp_user_id: nil}} = Session.authenticate(native.access_token)
+    assert [login] = Ash.read!(Kura.Accounts.Login, authorize?: false)
+    assert login.user_id == native.account_id
+    refute login.user_id == buyer.id
+  end
+
+  test "a different session, wrong code, cancellation and expiry cannot finish a connection" do
+    {:ok, first} = Native.verify(TestClaim.challenge("login@example.invalid"))
+    {:ok, other} = Native.verify(TestClaim.challenge("other@example.invalid"))
+    {user, params} = start_connection(first)
+    assert {:ok, %{state: "expired"}} = Native.connect(user, other.access_token, params)
+    wrong = if params["otp"] == "000000", do: "111111", else: "000000"
+    assert :error = Native.connect(user, first.access_token, %{params | "otp" => wrong})
+
+    assert {:ok, %{state: "cancelled"}} =
+             Native.connect(user, first.access_token, %{params | "action" => "cancel"})
+
+    assert {:ok, %{state: "expired"}} = Native.connect(user, first.access_token, params)
+    {user, params} = start_connection(first)
+    Repo.query!("UPDATE logins SET requested_at = now() - interval '6 minutes'")
+    assert {:ok, %{state: "expired"}} = Native.connect(user, first.access_token, params)
+  end
 end
