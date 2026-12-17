@@ -26,6 +26,8 @@ if config_env() == :dev do
       for line <- File.stream!(path),
           [key, value] <- [String.split(String.trim(line), "=", parts: 2)],
           key in [
+            "KURA_OTP_ELASTIC_KEY",
+            "KURA_OTP_RECIPIENTS",
             "SECRET_KEY_BASE",
             "TOKEN_SIGNING_SECRET",
             "WORDPRESS_SITE_ID",
@@ -52,6 +54,15 @@ if config_env() == :dev do
     end
 
   get = fn key -> System.get_env(key) || settings[key] end
+
+  if System.get_env("KURA_OTP_DELIVERY") == "elastic_email" do
+    config :kura, :otp_delivery, :elastic_email
+
+    config :kura, Kura.Accounts.ElasticEmail, %{
+      key: get.("KURA_OTP_ELASTIC_KEY"),
+      recipients: String.split(get.("KURA_OTP_RECIPIENTS") || "", ",", trim: true)
+    }
+  end
 
   config :kura, :r2,
     endpoint: get.("R2_ENDPOINT"),

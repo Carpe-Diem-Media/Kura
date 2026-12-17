@@ -2,12 +2,12 @@ defmodule Kura.Accounts.Native do
   @moduledoc "Mailbox verification and explicit activation of a stable reader UUID."
   require Ash.Query
   alias AshAuthentication.{Info, Jwt, Strategy}
-  alias Kura.Accounts.{Login, Session, Token, User, VerifiedEvent, Wordpress}
+  alias Kura.Accounts.{Login, OtpLimit, OtpSender, Session, Token, User, VerifiedEvent, Wordpress}
   alias Kura.Repo
 
   def request(%{"email" => value}) do
     with {:ok, email} <- normalize(value) do
-      transaction(fn -> request_code(reserve(email), nil) end)
+      request_codes(fn -> {[reserve(email)], nil, :ok} end)
     end
   end
 
@@ -39,13 +39,12 @@ defmodule Kura.Accounts.Native do
     do: {:ok, %{state: "connected"}}
 
   def connect(user, token, %{"action" => "start"}) do
-    transaction(fn ->
+    request_codes(fn ->
       id = Ecto.UUID.generate()
 
       with %Login{} = login <- current_login(user),
-           {:ok, launch} <- Wordpress.launch(login, id, token),
-           :ok <- request_code(login, id) do
-        {:ok, launch}
+           {:ok, launch} <- Wordpress.launch(login, id, token) do
+        {[login], id, {:ok, launch}}
       else
         _ -> Repo.rollback(:denied)
       end
@@ -170,16 +169,10 @@ defmodule Kura.Accounts.Native do
 
   def request_change(user, %{"email" => value}) do
     with {:ok, email} <- normalize(value) do
-      transaction(fn ->
-        change_id = Ecto.UUID.generate()
-
+      request_codes(fn ->
         with %Login{} = current <- current_login(user),
-             %Login{user_id: nil} = target <- reserve(email),
-             # Check the second budget before delivering anything to the first mailbox.
-             true <- Kura.Accounts.OtpLimit.available?(target),
-             :ok <- request_code(current, change_id),
-             :ok <- request_code(target, change_id) do
-          :ok
+             %Login{user_id: nil} = target <- reserve(email) do
+          {[current, target], Ecto.UUID.generate(), :ok}
         else
           _ -> Repo.rollback(:denied)
         end
@@ -240,7 +233,7 @@ defmodule Kura.Accounts.Native do
   defp count_attempt(_), do: :error
 
   defp transaction(fun) do
-    with delivery when delivery in [:test, :local] <- Application.get_env(:kura, :otp_delivery),
+    with true <- OtpSender.enabled?(),
          {:ok, result} <- Repo.transaction(fun) do
       result
     else
@@ -269,11 +262,54 @@ defmodule Kura.Accounts.Native do
   defp lock_user(id), do: User |> Ash.Query.filter(id == ^id) |> lock()
   defp lock(query), do: query |> Ash.Query.lock("FOR UPDATE") |> Ash.read_one!(authorize?: false)
 
+  # Commit both budgets and supersede previous challenges before any network I/O.
+  # A failed second send rolls back both new tokens, never the send charges.
+  defp request_codes(prepare) do
+    reservation =
+      transaction(fn ->
+        {logins, change_id, result} = prepare.()
+        unless Enum.all?(logins, &OtpSender.allowed?/1), do: Repo.rollback(:denied)
+        {Enum.map(logins, &OtpLimit.charge/1), change_id, result}
+      end)
+
+    with {charged, change_id, result} <- reservation do
+      transaction(fn ->
+        logins = Enum.map(charged, &lock_reservation/1)
+        Enum.each(logins, &request_code(&1, change_id))
+        result
+      end)
+    end
+  end
+
+  defp lock_reservation(login) do
+    %{sends: sends, window_start: start, user_id: owner} = login
+
+    case mailbox(login.email) do
+      %Login{sends: ^sends, window_start: ^start, user_id: ^owner, requested_at: nil} = locked ->
+        locked
+
+      _ ->
+        Repo.rollback(:superseded)
+    end
+  end
+
   defp request_code(login, change_id) do
-    Strategy.action(Info.strategy!(Login, :otp), :request, %{email: login.email},
-      actor: login,
-      context: %{change_id: change_id}
-    )
+    ref = make_ref()
+
+    case Strategy.action(Info.strategy!(Login, :otp), :request, %{email: login.email},
+           actor: login,
+           context: %{change_id: change_id, delivery_ref: ref}
+         ) do
+      :ok ->
+        receive do
+          {:otp_accepted, ^ref} -> :ok
+        after
+          0 -> Repo.rollback(:delivery_failed)
+        end
+
+      _ ->
+        Repo.rollback(:delivery_failed)
+    end
   end
 
   defp verify_code(login, code) do
