@@ -106,6 +106,8 @@ The approved baseline requires OS-protected app-private storage, secure credenti
 
 The locked AshAuthentication 5.0.0-rc.22 OTP strategy runs with Ash 3.42.1 and AshPostgres 2.16.0. Flutter sends the email and six-digit code to Kura over trusted HTTPS. Codes expire in five minutes, allow five attempts and stop working on resend. One address can receive three sends per 15-minute window. The stored reader bearer lasts 14 days. Recovery signs out all other sessions. Changing email requires the live session and a code at each address. Losing mailbox access requires support review.
 
+The send limit applies to each normalized mailbox. It cannot stop a client from cycling through addresses. Before production activation, verify request limits across mailboxes at the proxy or service and set an overall sending budget. Production delivery remains disabled.
+
 TEST sends only to the calling test process. For synthetic DEV testing, start the server with the command below and subscribe in that private IEx session before requesting a code. Use the normalized synthetic address for each mailbox. The development sender only delivers locally to subscribers. No HTTP inbox, real email provider or WordPress site is needed. Never log or share codes or tokens.
 
 ```sh
@@ -116,10 +118,20 @@ devcore-project run dev -- bash -c 'cd backend && iex -S mix phx.server'
 Phoenix.PubSub.subscribe(Kura.PubSub, "mailbox:reader@example.invalid")
 ```
 
+### Controlled OTP email acceptance
+
+Kura uses Req and the [Elastic Email transactional API v4](https://docs.elasticemail.com/docs/api-reference/v4/emails/send-transactional-email) over HTTPS with peer verification. The sender is fixed to `Kura by Voelgoed <no-reply@voelgoed.co.za>`. TEST always uses the test process or an isolated Req fixture. Production ignores the development settings.
+
+1. Obtain separate approval for a real development send and each test mailbox. Confirm sender verification in Elastic Email and provision a server-only key with `SendHttp` permission.
+2. Put `KURA_OTP_ELASTIC_KEY` and `KURA_OTP_RECIPIENTS` in `~/.config/kura/.env` (mode `0600`). List exact lowercase addresses separated by commas without spaces. Both addresses must be approved for an email change.
+3. Only for that run, set `KURA_OTP_DELIVERY=elastic_email` in the DEV process environment and start the server through DevCore. Request one code. Confirm receipt with the approved tester and verify it in Kura. Record only the outcome. Stop the server and unset the switch before returning to local delivery.
+
+A successful request means the provider accepted the message. Only verification signs the reader in. Missing settings, an unlisted recipient or a delivery error returns the same generic denial. Timeouts leave delivery uncertain. Do not reuse a message from a failed request. Request a fresh code or pair within the remaining budget. Each pair reserves one send per address before contacting Elastic Email, even if the first send fails. No automatic retries occur.
+
 Use the latest local mailbox message for the sign-in screen. For automated proof, run the following from the root after the TEST migration. The first command covers OTP, revocation, recovery, email changes, linking, isolation, purchase and refund assignment. The second uses Docker with isolated WordPress 6.8.3, PHP 8.2 and MariaDB 10.11. It checks confirmation, credential and session invalidation, signed redemption and concurrent replay. The private pipe exercises REST dispatch without testing a public TLS endpoint.
 
 ```sh
-devcore-project run test -- bash -c 'cd backend && mix test test/identity_test.exs test/sync_apply_test.exs'
+devcore-project run test -- bash -c 'cd backend && mix test test/otp_sender_test.exs test/identity_test.exs test/sync_apply_test.exs'
 devcore-project run test -- bash -c 'cd backend && mix run ../wordpress/tests/bridge.exs'
 ```
 

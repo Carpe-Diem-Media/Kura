@@ -7,6 +7,8 @@
 # General application configuration
 import Config
 
+config :kura, :otp_environment, config_env()
+
 config :ash_oban, pro?: false
 
 config :kura, Oban,

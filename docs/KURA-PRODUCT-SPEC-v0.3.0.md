@@ -223,6 +223,8 @@ The existing Kura GitHub repository was located; its metadata reports public vis
 
 - KURA-03A-R owner decision: native Kura email OTP replaces WordPress browser authentication; KURA-05 defines verified store claims and migration reconciliation.
 
+Kura verification emails give the six-digit code and its five-minute lifetime in Afrikaans and English. Ask readers to keep the code private and ignore unsolicited messages. Omit links and promotions.
+
 - Owner policy amendment, 2026-12-13 (v0.3.0 baseline): approved renewable 30-day offline authorization, permanent purchase ownership unless legitimately revoked, baseline OS-protected storage/account isolation/integrity subject to publishing rights, and 15-minute signed download URLs. No other policy or release approval implied.
 - v0.3.0: backend implementation companion added; explicit durable receipt versus applied ownership; native Ash extensions and authentication decision gate clarified. No new v1 customer features or altered latency targets.
 - v0.2.0: approved Kura name and existing repository; renumbered document IDs and delivery phases from `VR-*` to `KURA-*` one-for-one. Added backend bootstrap sub-slices without changing v1 customer scope.

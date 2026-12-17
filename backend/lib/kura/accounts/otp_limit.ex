@@ -18,36 +18,43 @@ defmodule Kura.Accounts.OtpLimit do
 
   def prepare(input, _, _), do: deny(input)
 
-  def available?(login) do
-    login.sends < 3 or new_window?(login, DateTime.utc_now())
-  end
-
   defp new_window?(login, now),
     do: is_nil(login.window_start) or DateTime.diff(now, login.window_start) >= 900
 
-  defp limit(%ActionInput{} = input, login) do
+  def charge(login) do
     now = DateTime.utc_now()
     fresh = new_window?(login, now)
 
     if fresh or login.sends < 3 do
-      Ash.update!(
-        login,
-        %{
-          sends: if(fresh, do: 1, else: login.sends + 1),
-          window_start: if(fresh, do: now, else: login.window_start),
-          attempts: 0,
-          requested_at: now,
-          change_id: input.context[:change_id]
-        },
-        action: :challenge,
-        authorize?: false
-      )
+      charged =
+        Ash.update!(
+          login,
+          %{
+            sends: if(fresh, do: 1, else: login.sends + 1),
+            window_start: if(fresh, do: now, else: login.window_start),
+            attempts: 0,
+            requested_at: nil,
+            change_id: nil
+          },
+          action: :challenge,
+          authorize?: false
+        )
 
       :ok = Kura.Accounts.Token.revoke_all(login)
-      input
+      charged
     else
-      deny(input)
+      Kura.Repo.rollback(:denied)
     end
+  end
+
+  defp limit(%ActionInput{} = input, %{requested_at: nil, sends: n} = login)
+       when n in 1..3 do
+    Ash.update!(login, %{requested_at: DateTime.utc_now(), change_id: input.context[:change_id]},
+      action: :challenge,
+      authorize?: false
+    )
+
+    input
   end
 
   defp limit(%Query{} = query, %{attempts: n}) when n in 1..5, do: query
