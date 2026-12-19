@@ -15,6 +15,7 @@ Kura requires Elixir 1.18 or later in the 1.x series. The foundation was built w
 - [Product specification](docs/KURA-PRODUCT-SPEC-v0.3.0.md) describes the reader experience and access rules.
 - [Technical specification](docs/KURA-TECH-SPEC-v0.3.0.md) covers architecture, integration boundaries and delivery order.
 - [Backend bootstrap guide](docs/KURA-BACKEND-BOOTSTRAP-v0.3.0.md) lists generator steps, migration checks and acceptance criteria for each phase.
+- [Backend release and operations](docs/development/backend-release.md) covers packaging, migration, service limits and recovery. See [CI](docs/development/ci.md) for branch checks and [mobile release settings](app/README.md#release-identities) for signing.
 - [Agent instructions](AGENTS.md) cover local credentials, database safety and verification.
 
 ## Local PostgreSQL

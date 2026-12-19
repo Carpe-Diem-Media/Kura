@@ -1,5 +1,8 @@
 defmodule KuraWeb.EventController do
   use KuraWeb, :controller
+  plug :limit
+  defp limit(conn, _), do: KuraWeb.RequestBudget.check(conn, :events)
+
   alias Kura.Integrations.Receipts
 
   def receive_event(conn, _) do

@@ -1,0 +1,36 @@
+name: Kura iOS build
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/ios-reader.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-reader-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: Unsigned iOS reader
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Compile the integrated profile build without signing
+        working-directory: app
+        run: |
+          xcodebuild -version
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 493b58a7f990b9f69491a0116208c713946ece77
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          flutter --version
+          flutter pub get --enforce-lockfile
+          flutter build ios --profile --no-codesign --no-pub
+          test -f build/ios/iphoneos/Runner.app/Runner
+          git diff --exit-code -- pubspec.lock
+          echo "Unsigned iOS profile build on $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

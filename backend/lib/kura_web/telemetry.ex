@@ -1,6 +1,7 @@
 defmodule KuraWeb.Telemetry do
   use Supervisor
   import Telemetry.Metrics
+  require Logger
 
   def start_link(arg) do
     Supervisor.start_link(__MODULE__, arg, name: __MODULE__)
@@ -8,6 +9,15 @@ defmodule KuraWeb.Telemetry do
 
   @impl true
   def init(_arg) do
+    if Application.get_env(:kura, :operations_logging, false) do
+      :telemetry.attach_many(
+        __MODULE__,
+        [[:phoenix, :router_dispatch, :stop], [:phoenix, :router_dispatch, :exception]],
+        &__MODULE__.request/4,
+        nil
+      )
+    end
+
     children = [
       # Telemetry poller will execute the given period measurements
       # every 10_000ms. Learn more here: https://telemetry-metrics.hexdocs.pm
@@ -83,11 +93,41 @@ defmodule KuraWeb.Telemetry do
     ]
   end
 
+  def request(event, %{duration: duration}, %{route: route, conn: conn}, _)
+      when route in ["/v1/library", "/v1/files/:id/download"] do
+    status = if List.last(event) == :exception, do: 500, else: conn.status
+    ms = System.convert_time_unit(duration, :native, :millisecond)
+    Logger.info("reader route=#{route} status=#{status} duration_ms=#{ms}")
+  end
+
+  def request(_, _, _, _), do: :ok
+
   defp periodic_measurements do
-    [
-      # A module, function and arguments to be invoked periodically.
-      # This function must call :telemetry.execute/3 and a metric must be added above.
-      # {KuraWeb, :count_users, []}
-    ]
+    if Application.get_env(:kura, :operations_logging, false),
+      do: [{__MODULE__, :sync_health, []}],
+      else: []
+  end
+
+  def sync_health do
+    sql = """
+    SELECT count(*) FILTER (WHERE status = 'received'),
+           count(*) FILTER (WHERE status = 'retryable'),
+           count(*) FILTER (WHERE status = 'exhausted'),
+           COALESCE(EXTRACT(EPOCH FROM (now() AT TIME ZONE 'UTC' -
+             min(inserted_at) FILTER (WHERE status IN ('received', 'retryable'))))::bigint, 0)
+    FROM integration_events WHERE status IN ('received', 'retryable', 'exhausted')
+    """
+
+    case Kura.Repo.query(sql, [], timeout: 1500, log: false) do
+      {:ok, %{rows: [[queued, retries, exhausted, age]]}} ->
+        Logger.info(
+          "sync queued=#{queued} retryable=#{retries} exhausted=#{exhausted} oldest_pending_s=#{age}"
+        )
+
+      _ ->
+        Logger.warning("sync health unavailable")
+    end
+  rescue
+    DBConnection.ConnectionError -> Logger.warning("sync health unavailable")
   end
 end

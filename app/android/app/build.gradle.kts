@@ -1,7 +1,32 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val releasePropertiesFile = rootProject.file("key.properties")
+val releaseProperties = Properties().apply {
+    if (releasePropertiesFile.exists()) {
+        releasePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val releaseApplicationId = providers.gradleProperty("kuraReleaseApplicationId").orNull
+
+val verifyReleaseConfiguration = tasks.register("verifyReleaseConfiguration") {
+    doLast {
+        require(!releaseApplicationId.isNullOrBlank() && releaseApplicationId != "za.co.kura.reader_lab") {
+            "Set -PkuraReleaseApplicationId to the verified Android application ID."
+        }
+        val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        require(required.all { !releaseProperties.getProperty(it).isNullOrBlank() }) {
+            "Configure storeFile, storePassword, keyAlias and keyPassword in android/key.properties."
+        }
+        require(rootProject.file(releaseProperties.getProperty("storeFile")).isFile) {
+            "The release keystore file does not exist."
+        }
+    }
 }
 
 android {
@@ -16,8 +41,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "za.co.kura.reader_lab"
+        manifestPlaceholders["appLabel"] = "Kura Leeslab"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
@@ -26,13 +51,30 @@ android {
         versionName = flutter.versionName
     }
 
-    buildTypes {
-        release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+    signingConfigs {
+        create("release") {
+            releaseProperties.getProperty("storeFile")?.let { storeFile = rootProject.file(it) }
+            storePassword = releaseProperties.getProperty("storePassword")
+            keyAlias = releaseProperties.getProperty("keyAlias")
+            keyPassword = releaseProperties.getProperty("keyPassword")
         }
     }
+    buildTypes {
+        release {
+            manifestPlaceholders["appLabel"] = "Kura"
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        releaseApplicationId?.let { variant.applicationId.set(it) }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyReleaseConfiguration)
 }
 
 kotlin {

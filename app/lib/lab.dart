@@ -103,6 +103,8 @@ class _ShelfState extends State<Shelf> {
         );
         page = Listening(player, save, sample.title, supplement: supplement);
       } else {
+        final layout = ReadingLayout(positions.db);
+        final vertical = await layout.read();
         final publication = await reader.openPublication(
           edition.file.uri.toString(),
         );
@@ -115,6 +117,8 @@ class _ShelfState extends State<Shelf> {
           save,
           watch,
           supplement: supplement,
+          vertical: vertical,
+          saveLayout: layout.save,
         );
       }
       if (!mounted) return;
@@ -214,6 +218,40 @@ class _ShelfState extends State<Shelf> {
   );
 }
 
+class ReadingLayoutMenu extends StatelessWidget {
+  const ReadingLayoutMenu({
+    required this.af,
+    required this.vertical,
+    required this.enabled,
+    required this.onSelected,
+    super.key,
+  });
+
+  final bool af;
+  final bool vertical;
+  final bool enabled;
+  final ValueChanged<bool> onSelected;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<bool>(
+    tooltip: af ? 'Leesrigting' : 'Reading layout',
+    enabled: enabled,
+    initialValue: vertical,
+    onSelected: onSelected,
+    itemBuilder: (_) => [
+      PopupMenuItem(
+        value: true,
+        child: Text(af ? 'Blaai vertikaal' : 'Vertical scrolling'),
+      ),
+      PopupMenuItem(
+        value: false,
+        child: Text(af ? 'Blaai horisontaal' : 'Horizontal pages'),
+      ),
+    ],
+    icon: const Icon(Icons.view_agenda_outlined),
+  );
+}
+
 class Reading extends StatefulWidget {
   const Reading(
     this.publication,
@@ -223,8 +261,12 @@ class Reading extends StatefulWidget {
     this.af = true,
     this.supplement,
     this.valid,
+    required this.vertical,
+    required this.saveLayout,
     super.key,
   });
+  final bool vertical;
+  final Future<void> Function(bool) saveLayout;
   final Publication publication;
   final Locator? initial;
   final Future<void> Function(String) save;
@@ -244,14 +286,24 @@ class _ReadingState extends State<Reading> {
   late Locator? current = widget.initial;
   bool dark = false;
   double size = 1;
+  late bool vertical = widget.vertical;
+  bool changingLayout = false;
+  bool ready = false;
 
   @override
   void initState() {
     super.initState();
+    reader.setDefaultPreferences(EPUBPreferences(scroll: vertical));
+    reader.setDefaultPDFPreferences(
+      PDFPreferences(
+        layout: vertical ? PDFLayout.scrollVertical : PDFLayout.paginated,
+      ),
+    );
     status = reader.onReaderStatusChanged.listen((event) {
       if (event == ReadiumReaderStatus.error && mounted) {
         setState(() => failed = true);
       }
+      if (event.isReady && mounted) setState(() => ready = true);
       if (event.isReady && widget.watch.isRunning) {
         widget.watch.stop();
         debugPrint('LAB reader ready ${widget.watch.elapsedMilliseconds} ms');
@@ -304,9 +356,10 @@ class _ReadingState extends State<Reading> {
     }
   }
 
-  void preferences() {
-    reader.setEPUBPreferences(
+  Future<void> preferences({bool? scroll}) async {
+    await reader.setEPUBPreferences(
       EPUBPreferences(
+        scroll: scroll ?? vertical,
         fontSize: size,
         backgroundColor: dark ? Colors.black : Colors.white,
         textColor: dark ? Colors.white : Colors.black,
@@ -314,10 +367,50 @@ class _ReadingState extends State<Reading> {
     );
   }
 
+  Future<void> changeLayout(bool value) async {
+    if (changingLayout || value == vertical) return;
+    setState(() => changingLayout = true);
+    try {
+      if (widget.valid?.call() == false) return;
+      if (navigation.pdf) {
+        await reader.setPDFPreferences(
+          PDFPreferences(
+            layout: value ? PDFLayout.scrollVertical : PDFLayout.paginated,
+          ),
+        );
+      } else {
+        await preferences(scroll: value);
+      }
+      if (!mounted || widget.valid?.call() == false) return;
+      vertical = value;
+      await widget.saveLayout(value);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.af
+                  ? 'Kon nie jou leesvoorkeur toepas nie.'
+                  : 'Could not apply your reading preference.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => changingLayout = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       actions: [
+        ReadingLayoutMenu(
+          af: widget.af,
+          vertical: vertical,
+          enabled: ready && !changingLayout,
+          onSelected: changeLayout,
+        ),
         if (navigation.references.isNotEmpty)
           IconButton(
             tooltip: widget.af
@@ -382,7 +475,7 @@ class _ReadingState extends State<Reading> {
           IconButton(
             tooltip: widget.af ? 'Vorige bladsy' : 'Previous page',
             onPressed: reader.goBackward,
-            icon: const Icon(Icons.arrow_back),
+            icon: Icon(vertical ? Icons.arrow_upward : Icons.arrow_back),
           ),
           if (navigation.pdf && current?.locations?.position != null)
             Flexible(
@@ -395,7 +488,7 @@ class _ReadingState extends State<Reading> {
           IconButton(
             tooltip: widget.af ? 'Volgende bladsy' : 'Next page',
             onPressed: reader.goForward,
-            icon: const Icon(Icons.arrow_forward),
+            icon: Icon(vertical ? Icons.arrow_downward : Icons.arrow_forward),
           ),
         ],
       ),

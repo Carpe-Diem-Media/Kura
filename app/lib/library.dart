@@ -65,3 +65,28 @@ class Positions {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 }
+
+/// Device-wide reader layout, shared across editions and independent of positions.
+class ReadingLayout {
+  ReadingLayout(this.db);
+  final Database db;
+
+  Future<bool> read() async {
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    );
+    final rows = await db.query(
+      'preferences',
+      where: 'key = ?',
+      whereArgs: ['reading_layout'],
+    );
+    return rows.isEmpty || rows.single['value'] != 'horizontal';
+  }
+
+  Future<void> save(bool vertical) async {
+    await db.insert('preferences', {
+      'key': 'reading_layout',
+      'value': vertical ? 'vertical' : 'horizontal',
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+}

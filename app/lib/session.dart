@@ -109,6 +109,8 @@ class ReaderSession {
           valid: valid,
         );
       } else {
+        final layout = ReadingLayout(account.db);
+        final vertical = await layout.read();
         final publication = await reader.openPublication(local.uri.toString());
         final locator = saved == null
             ? null
@@ -121,6 +123,8 @@ class ReaderSession {
           af: af,
           supplement: supplement,
           valid: valid,
+          vertical: vertical,
+          saveLayout: layout.save,
         );
       }
       if (!valid() || !navigator.mounted) return;
