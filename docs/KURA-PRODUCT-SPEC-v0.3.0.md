@@ -54,6 +54,7 @@ These are verified source-level findings, not a diagnosis of the reported produc
 - Native email one-time-code sign-in, a secure revocable session, sign-out and account recovery through Kura.
 - Purchased library, explicitly assigned free content and legitimate migrated grants; search and simple filters.
 - Publication cover, title, author, available owned formats, download state and last reading/listening position.
+- EPUB and PDF default to vertical scrolling. Readers can switch to horizontal pages and keep that choice on the device.
 - EPUB reader with table of contents, text sizing, light/dark reading preferences and resume position; PDF viewer with zoom, page navigation and resume; MP3 player with seek, play/pause, speed, background audio and lock-screen controls.
 - Local downloads with progress, cancel, retry and removal; reliable recovery from interruptions. Download before consumption is sufficient for v1; streaming is not required.
 - Purchase synchronization, refunds and explicit support grants, with operator visibility into failed synchronization.
