@@ -105,6 +105,19 @@ if config_env() == :test do
 end
 
 if config_env() == :prod do
+  budget = fn name, minimum ->
+    case Integer.parse(System.fetch_env!(name)) do
+      {n, ""} when n >= minimum -> n
+      _ -> raise "Expected a per-minute limit of at least #{minimum} for #{name}"
+    end
+  end
+
+  config :kura, :request_budgets, %{
+    mail: {budget.("KURA_MAIL_PER_MINUTE", 2), budget.("KURA_MAIL_PER_PEER", 2)},
+    events: {budget.("KURA_EVENTS_PER_MINUTE", 1), budget.("KURA_EVENTS_PER_PEER", 1)},
+    downloads: {budget.("KURA_DOWNLOADS_PER_MINUTE", 1), budget.("KURA_DOWNLOADS_PER_PEER", 1)}
+  }
+
   config :kura, :mapping_key, System.get_env("KURA_MAPPING_KEY")
 
   config :kura, :r2,

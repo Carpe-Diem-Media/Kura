@@ -350,6 +350,8 @@ Select one reader package after evidence, retain a separate PDF engine only if j
 
 ### 8.4 Universal publication navigation (owner decision, 13 December 2026)
 
+Both Flutter entries use the native Readium EPUB scroll preference and PDF layout preference. Store the layout choice in local preferences independently of the enrollment and edition locator. Check mode changes, zoom and resume on both platforms.
+
 Use one recursive contents view. Each node has an edition-local ID, a label, optional typed destination and children. A parent can open its destination independently of expanding its children. Prefer Readium’s EPUB navigation document or NCX, then the reading order. Use PDF outline destinations and bounded pages. MP3 chapters require actual metadata or a verified timestamp index. Keep seeking available without chapters.
 
 A structured index maps source book, chapter and verse labels to exact destinations in that edition. Use aliases only when documented by the source. Validate supplemental data against file ID, version, SHA-256 and native destinations before use. Ignore missing or invalid indexes and retain ordinary navigation. Keep lookup offline and positions scoped to the enrollment and edition. No WordPress calls, separate Bible engine or chapter and verse resources. P-13 still requires the authorized NNT edition and indexes or explicit owner deferral.
@@ -367,6 +369,8 @@ A structured index maps source book, chapter and verse labels to exact destinati
 | Abuse | Rate-limit OTP, integration and download-authorization endpoints using existing platform/proxy or lightweight service controls; do not add Redis solely for this. |
 | Cache/data leak | Private no-store API responses, separate environments, sanitized logs, no public library cache. |
 | Data loss | Automated PostgreSQL backups, R2 originals/manifest backup, restoration drill; WordPress integration configuration backed up. |
+
+See the [release runbook](development/backend-release.md) for container builds, instance limits, operational logs and recovery.
 
 Deploy the Phoenix service as a single release/container or ordinary service on existing suitable infrastructure; no orchestration platform required. Separate staging/production secrets, DBs and R2 resources. Run explicit database migrations and verify rollback compatibility. Use TLS, secret rotation, health checks and basic service monitoring. Track library latency/errors, synchronization lag, retry/exhausted counts, and download-authorization errors without logging tokens, full signed URLs or customer reading history. Staff must be able to locate a failure by request/event/order reference. Define backup retention and alert ownership before production; do not invent numeric SLOs beyond the accepted performance targets without evidence.
 

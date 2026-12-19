@@ -301,6 +301,8 @@ Verify installed codegen works in test env; if generator needs dev-only packages
 
 No merge recommendation without exact candidate diff/head, CI and authority reference verification. Report actual evidence and blockers. This file is a bootstrap plan, not a production code or runtime acceptance claim. Container used to author these files lacks Elixir/Mix/PostgreSQL/Docker; only script Bash syntax and document consistency can be checked here. The script does not implement production actions; implement them in the assigned vertical slices. No repository writes or infrastructure changes performed.
 
+For release preparation, follow the [backend runbook](development/backend-release.md). Migrations run explicitly from the reviewed image. Keep staging acceptance, activation and production credentials behind their separate approvals.
+
 ## 13. Authority references (checked 2026-12-13)
 
 - Package releases: https://hex.pm/packages/ash ; https://hex.pm/packages/ash_postgres ; https://hex.pm/packages/phoenix ; https://hex.pm/packages/igniter ; https://hex.pm/packages/igniter_new ; https://hex.pm/packages/ash_authentication ; https://hex.pm/packages/ash_state_machine ; https://hex.pm/packages/ash_phoenix ; https://hex.pm/packages/ash_oban ; https://hex.pm/packages/oban

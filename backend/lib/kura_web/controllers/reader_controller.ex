@@ -1,5 +1,8 @@
 defmodule KuraWeb.ReaderController do
   use KuraWeb, :controller
+  plug :limit when action == :download
+  defp limit(conn, _), do: KuraWeb.RequestBudget.check(conn, :downloads)
+
   alias Kura.Library.Reader
 
   def library(conn, _),

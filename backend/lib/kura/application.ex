@@ -9,6 +9,7 @@ defmodule Kura.Application do
   def start(_type, _args) do
     children = [
       KuraWeb.Telemetry,
+      KuraWeb.RequestBudget,
       Kura.Repo,
       {Oban,
        AshOban.config(

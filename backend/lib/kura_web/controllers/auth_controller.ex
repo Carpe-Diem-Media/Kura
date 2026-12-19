@@ -14,14 +14,25 @@ defmodule KuraWeb.AuthController do
   def verify_email(conn, _),
     do: handle(conn, &Native.change(conn.assigns.current_user, conn.assigns.reader_token, &1))
 
+  defp admit(conn, params) do
+    case {action_name(conn), params} do
+      {:request_otp, _} -> KuraWeb.RequestBudget.check(conn, :mail)
+      {:request_email, _} -> KuraWeb.RequestBudget.check(conn, :mail, 2)
+      {:connect, %{"action" => "start"}} -> KuraWeb.RequestBudget.check(conn, :mail)
+      _ -> conn
+    end
+  end
+
   defp handle(conn, action) do
-    with {:ok, params, conn} <- body(conn) do
+    with {:ok, params, conn} <- body(conn),
+         %{halted: false} = conn <- admit(conn, params) do
       case action.(params) do
         :ok -> conn |> put_status(202) |> json(%{})
         {:ok, session} -> json(conn, session)
         _ -> deny(conn)
       end
     else
+      %{halted: true} = limited -> limited
       _ -> deny(conn)
     end
   end
