@@ -43,3 +43,9 @@ On the next normal PR targeting main, record the restore key, manifest result, d
 Use Actions run and job timestamps for creation to first job, setup, tool installation, restore, provisioning, security, gate and total wall time. Sum job durations for runner time. The queue estimate includes dispatch overhead. See the summary for cache validation, locked fetch and dependency compilation, and the backend log for candidate compilation, migrations and ExUnit. Compare several runs with matching images, tools, lock and checks. Keep cold, verified-hit and recovery samples separate. Consider native ExUnit partitions only if tests dominate elapsed time.
 
 Cache inventory, recovery, isolated PostgreSQL and fresh audit patterns come from [NewYou c63b5ff](https://github.com/Carpe-Diem-Media/NewYou/tree/c63b5ff6ae8def508ae759bf0bb08a9aa1147c58), including its cache and audit regression tests. Kura uses one full test job.
+
+## Main branch and iOS verification
+
+The active GitHub ruleset **Kura Integrity on main** requires a pull request, resolved review conversations, an up-to-date branch and the exact `Kura Integrity` check from GitHub Actions. Check the effective policy with `gh api repos/Carpe-Diem-Media/Kura/rules/branches/main` and confirm the required gate with `gh pr checks NUMBER --required`. Master Gate review and owner merge approval remain separate.
+
+App changes also run an unsigned iOS profile build on a GitHub-hosted macOS runner. The workflow records the Xcode version and compiles the integrated entry using the pinned Flutter revision without credentials or distribution. Check the result alongside Kura Integrity. A successful compile leaves signing, physical-device and store acceptance outstanding.

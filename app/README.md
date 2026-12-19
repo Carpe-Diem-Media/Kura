@@ -1,6 +1,6 @@
 # Kura fixture library and reader lab
 
-Use Flutter 3.50.3 with Dart 3.14.3 from this directory. Both entries keep the lab identifiers and install over each other. Use synthetic data and debug builds only.
+Use Flutter 3.50.3 with Dart 3.14.3 from this directory. Debug and profile builds of both entries use the lab identifiers and can replace each other. Use synthetic data on a separate test device.
 
 ## Fixture library
 
@@ -120,3 +120,19 @@ Both devices supported chapter selection, PDF navigation, seeking and background
 Earlier emulator checks covered larger EPUB text, night mode, keyboard activation and the shelf at 150% text scaling. The shell outside the app UID could not read the EPUB. An empty second profile reported a missing file. A truncated EPUB failed verification. Reloading intact bytes opened chapter one in profile 2 while profile 1 retained chapter three.
 
 These results support continuing backend development. Release validation still requires physical Android trials offline, iOS runtime testing, representative licensed publications and spoken audio, audible playback and lock-screen controls, Bluetooth, interruptions, assistive technology, storage and backup checks, and peak memory measurements.
+
+## Reading layout
+
+EPUB and PDF open in vertical scrolling mode by default. In the reader, use **Reading layout** / **Leesrigting** to choose **Vertical scrolling** / **Blaai vertikaal** or **Horizontal pages** / **Blaai horisontaal**. Each entry remembers its own choice in local SQLite, separately from the reading position. PDF pages keep their original layout. Reflowable EPUBs use Readium’s scroll preference. Fixed layouts and transitions between chapters depend on the edition and native renderer.
+
+On 19 December 2026 the debug lab ran offline on a fresh Android 16 API 36 x86-64 emulator. An upward swipe scrolled the synthetic EPUB text and moved the PDF from page 1 to page 2. Switching to horizontal pages retained page 2. A left swipe advanced to page 3 and a process restart restored both page 3 and horizontal mode. The EPUB switched back to vertical at 150% system text size. These observations cover the shared native renderer in the lab. Integrated release builds and physical devices still need verification.
+
+For device acceptance, open a downloaded EPUB and a multipage PDF in each language. Switch modes mid-chapter and on a zoomed PDF. Check the next and previous controls, text size, night mode, contents, NNT reference navigation, VoiceOver or TalkBack and 150% text. Reopen offline after terminating the process and check the saved location and layout. Confirm another enrollment cannot read the saved position. Record each platform and edition separately.
+
+## Release identities
+
+Keep debug and profile builds on the lab IDs. Confirm the existing listings, signing control and upgrade path before choosing release IDs. The release display name is Kura.
+
+- Android release builds require the Gradle property `kuraReleaseApplicationId` (or the environment variable `ORG_GRADLE_PROJECT_kuraReleaseApplicationId`). Supply ignored `android/key.properties` privately with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Resolve relative paths from `android/`. Keep the keystore outside Git. Never use a debug key for distribution.
+- On macOS, use the Runner **Release** build setting `KURA_RELEASE_BUNDLE_ID` from the approved signing environment and configure the matching team and provisioning profile. Keep the profile configuration available for unsigned compilation. Verify the archive’s identifier, entitlements and signature against App Store Connect.
+- Supply the approved HTTPS origins `KURA_API`, `KURA_STORE_ORIGIN` and `KURA_COVER_ORIGIN` without trailing slashes, plus the base64 `KURA_OFFLINE_PUBLIC_KEY` at build time. Release builds reject the development store. Without an exact store origin, ownership confirmation stays unavailable. Keep the private signing seed on the server. Use `flutter build appbundle --release` and `flutter build ipa --release` with those public defines and approved version numbers. Inspect artifacts before any distribution. Avoid installing over an existing customer or lab app until continuity and backup behavior have been verified.

@@ -8,6 +8,29 @@ import 'package:sqflite/sqflite.dart';
 import 'catalogue.dart';
 import 'reader_api.dart';
 
+const _fixtureStore = 'https://kura-04d-wp.voelgoed.co.za';
+const _releaseStore = String.fromEnvironment('KURA_STORE_ORIGIN');
+
+bool validConnectionUrl(
+  Uri url, {
+  bool release = kReleaseMode,
+  String store = _releaseStore,
+}) {
+  final origin = release ? store : _fixtureStore;
+  if (!url.isScheme('https') ||
+      url.host.isEmpty ||
+      url.userInfo.isNotEmpty ||
+      url.origin != origin ||
+      (release && url.host == Uri.parse(_fixtureStore).host)) {
+    return false;
+  }
+  // Only the opaque launch envelope belongs in this browser request.
+  return url.path == '/wp-admin/admin-post.php' &&
+      !url.hasFragment &&
+      RegExp(r'^action=kura_connect&ticket=[A-Za-z0-9_-]+$')
+          .hasMatch(url.query);
+}
+
 enum Phase { signedOut, signingIn, active, locked }
 
 enum Status {
@@ -211,12 +234,7 @@ class Account extends ChangeNotifier {
       final state = reply['state'] as String;
       if (state == 'pending') {
         final url = Uri.parse(reply['url']);
-        require(
-          url.origin == 'https://kura-04d-wp.voelgoed.co.za' &&
-              url.userInfo.isEmpty &&
-              url.path == '/wp-admin/admin-post.php' &&
-              url.queryParameters['action'] == 'kura_connect',
-        );
+        require(validConnectionUrl(url));
         _attempt = reply['attempt'] as String;
         require(await open!(url));
         if (generation != _generation) return;

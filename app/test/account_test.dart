@@ -118,6 +118,42 @@ class FaultVault extends FlutterSecureStorage {
 }
 
 void main() {
+  test(
+    'browser confirmation uses the exact build origin and launch envelope',
+    () {
+      const store = 'https://store.example.com';
+      const path =
+          '/wp-admin/admin-post.php?action=kura_connect&ticket=abc_123-X';
+      bool allowed(String url) =>
+          validConnectionUrl(Uri.parse(url), release: true, store: store);
+      expect(allowed('$store$path'), isTrue);
+      expect(validConnectionUrl(Uri.parse('$store$path')), isFalse);
+      for (final url in [
+        'https://other.example.com$path',
+        'https://reader@store.example.com$path',
+        '$store$path&redirect=https://other.example.com',
+        '$store$path#fragment',
+        '$store$path&ticket=second',
+        '$store/other$path',
+      ]) {
+        expect(allowed(url), isFalse);
+      }
+      const fixture = 'https://kura-04d-wp.voelgoed.co.za';
+      expect(
+        validConnectionUrl(
+          Uri.parse('$fixture$path'),
+          release: true,
+          store: fixture,
+        ),
+        isFalse,
+      );
+      expect(
+        validConnectionUrl(Uri.parse('$store$path'), release: true),
+        isFalse,
+      );
+    },
+  );
+
   sqfliteFfiInit();
   late Database db;
   late Fixture api;
